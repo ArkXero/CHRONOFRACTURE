@@ -2,6 +2,8 @@ extends "res://ui.gd"
 ## Everything drawn over the stage: health bar, ability panes, Loki's health and words, upgrade picks, pause menu, game over and ending screens.
 
 const SLOT := 64.0 # ability pane size on screen (32px art at 2x)
+const CELL := 52.0 # one upgrade's pane in a loadout grid, gap included
+const LOADOUT_ROW := 5 # panes per row in the pause menu's loadout
 const NAME := ["#.....###..#...#.#####", "#....#...#.#..#....#..", "#....#...#.###.....#..", "#....#...#.#..#....#..", "#####.###..#...#.#####"] # LOKI, as pixels
 
 var lag := 1.0 # Loki's health as shown a moment ago: the pale sliver that drains after a hit
@@ -38,7 +40,8 @@ func _draw() -> void:
 	if game.gui <= 0: # the main menu and the opening: no run to report on yet
 		return
 	if game.phase in Data.SCREENS:
-		text(Vector2(0, size.y * 0.25), Data.SCREENS[game.phase] + "\n\nESC: pause menu", center, size.x, 22)
+		text(Vector2(0, size.y * 0.12), Data.SCREENS[game.phase] + "\n\nESC: pause menu", center, size.x, 20)
+		draw_summary(Vector2(size.x / 2, size.y * 0.62), Color.WHITE)
 		var r := main_rect()
 		draw_button(r, "Main Menu", 1 if r.has_point(get_global_mouse_position()) else 0)
 	elif game.phase == "fallen":
@@ -95,14 +98,14 @@ func draw_abilities(size: Vector2) -> void: # top left: one pane per ability, wi
 		var live: bool = (a[0] == "chrono" and combat.slowmo()) or (a[0] == "gauntlet" and combat.charge > 0)
 		draw_texture_rect_region(slot, Rect2(at, Vector2(SLOT, SLOT)), Rect2((2 if live else 0 if owned else 4) * 32, 0, 32, 32))
 		if owned:
-			icon(a[2], at + Vector2(8, 8), 16, 3, Color(1, 1, 1, 0.35 if left > 0 else 1.0))
+			icon(a[1], at + Vector2(8, 8), 16, 3, Color(1, 1, 1, 0.35 if left > 0 else 1.0))
 		if left > 0: # cooldown bar, shrinking to nothing
 			draw_rect(Rect2(at + Vector2(4, 26), Vector2(SLOT - 8, 12)), Color(0, 0, 0, 0.75))
-			draw_rect(Rect2(at + Vector2(6, 28), Vector2((SLOT - 12) * minf(left, 1), 8)), a[3])
+			draw_rect(Rect2(at + Vector2(6, 28), Vector2((SLOT - 12) * minf(left, 1), 8)), a[2])
 		elif a[0] == "gauntlet" and combat.charge > 0: # the Spell Book has no cooldown: its bar shows the charge instead
 			draw_rect(Rect2(at + Vector2(4, 26), Vector2(SLOT - 8, 12)), Color(0, 0, 0, 0.75))
 			draw_rect(Rect2(at + Vector2(6, 28), Vector2((SLOT - 12) * combat.charge / 1.5, 8)), combat.tint(true))
-		text(at + Vector2(-8, SLOT + 16), a[1], HORIZONTAL_ALIGNMENT_CENTER, SLOT + 16, 13, Color.WHITE if owned else Color(1, 1, 1, 0.4))
+		text(at + Vector2(-8, SLOT + 16), combat.key_name(a[0]), HORIZONTAL_ALIGNMENT_CENTER, SLOT + 16, 13, Color.WHITE if owned else Color(1, 1, 1, 0.4))
 
 
 func draw_loki_bar(size: Vector2, part: float) -> void: # hand-drawn on a 4px grid: gold frame, horns, emerald health in ten cells
@@ -162,6 +165,7 @@ func draw_fallen(size: Vector2) -> void: # beaten by Loki: GAME OVER slams in ov
 	draw_set_transform(Vector2.ZERO)
 	draw_rect(Rect2(size.x / 2 - 210 * show, size.y * 0.42 + 40, 420 * show, 4), Data.GOLD)
 	text(Vector2(0, size.y * 0.42 + 84), "Loki permits no rebirth. The timeline ends here.", center, size.x, 20, Color(1, 0.95, 0.75, show))
+	draw_summary(Vector2(size.x / 2, size.y * 0.42 + 124), Color(1, 1, 1, show))
 	var r := main_rect()
 	var fade := Color(1, 1, 1, show)
 	draw_button(r, "Main Menu", 1 if r.has_point(get_global_mouse_position()) else 0, fade, fade)
@@ -188,4 +192,44 @@ func draw_menu(size: Vector2) -> void:
 	for i in Data.MENU.size():
 		var lit: bool = i == game.menu
 		draw_button(menu_rect(i), Data.MENU[i], 1 if lit else 3, Color.WHITE if lit else Color(1, 1, 1, 0.75))
-	text(Vector2(0, top.y + Data.MENU.size() * 80 + 22), "A/D move  ·  W/SPACE jump  ·  mouse aim  ·  click shoot  ·  ESC resume", HORIZONTAL_ALIGNMENT_CENTER, size.x, 13, Color(1, 1, 1, 0.7))
+	var keys := "%s/%s move  ·  %s/%s jump  ·  mouse aim  ·  click shoot  ·  ESC resume" % [combat.key_name("left"), combat.key_name("right"), combat.key_name("jump"), combat.key_name("jump2")]
+	text(Vector2(0, top.y + Data.MENU.size() * 80 + 22), keys, HORIZONTAL_ALIGNMENT_CENTER, size.x, 13, Color(1, 1, 1, 0.7))
+	draw_loadout_panel(Vector2(size.x / 2 + 216, top.y - 96))
+
+
+func draw_loadout_panel(at: Vector2) -> void: # beside the pause menu: every upgrade you hold, and the name of the one under the mouse
+	var rows := maxi(ceili(game.loadout.size() / float(LOADOUT_ROW)), 1)
+	var r := Rect2(at, Vector2(24 * 2 + LOADOUT_ROW * CELL, 56 + rows * CELL + 52))
+	box(r, 4.0)
+	text(Vector2(r.position.x, r.position.y + 36), "LOADOUT", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 18)
+	var cells := loadout_cells(at + Vector2(24, 56), LOADOUT_ROW)
+	var note := "point at one for its name" if cells else "no upgrades yet"
+	var tone := Color(1, 1, 1, 0.6)
+	for c in cells:
+		if c[0].has_point(get_global_mouse_position()):
+			note = "%s  ·  Lv %d" % [c[1], game.loadout[c[1]]]
+			tone = Color.GOLD
+	text(Vector2(r.position.x, r.end.y - 20), note, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, tone)
+
+
+func loadout_cells(at: Vector2, per_row: int, tone := Color.WHITE) -> Array: # draws your upgrades as a grid of panes with their levels; returns [rect, name] for each
+	var cells := []
+	for name in game.loadout:
+		var i := cells.size()
+		var cell := Rect2(at + Vector2(i % per_row, i / per_row) * CELL, Vector2(CELL - 4, CELL - 4))
+		draw_texture_rect_region(slot, cell, Rect2(0, 0, 32, 32), tone)
+		icon(name, cell.position + Vector2(10, 8), 16, 2, tone)
+		text(cell.position + Vector2(0, cell.size.y - 2), str(game.loadout[name]), HORIZONTAL_ALIGNMENT_RIGHT, cell.size.x - 4, 13, Color(Color.GOLD, tone.a))
+		cells.append([cell, name])
+	return cells
+
+
+func draw_summary(top: Vector2, tone: Color) -> void: # how the run went, centred under top: numbers, the universes crossed, then the loadout
+	var t: Dictionary = game.tally
+	var center := HORIZONTAL_ALIGNMENT_CENTER
+	var size := get_viewport_rect().size
+	var line := "TIME %d:%02d   ·   ROUNDS %d   ·   KILLS %d   ·   DAMAGE %d   ·   PARADOX %d" % [int(t.time) / 60, int(t.time) % 60, game.waves, t.kills, roundi(t.damage), game.paradox]
+	text(Vector2(0, top.y), line, center, size.x, 16, Color(Color.GOLD, tone.a))
+	text(Vector2(0, top.y + 26), "  >  ".join(t.worlds), center, size.x, 13, Color(1, 1, 1, 0.75 * tone.a))
+	var per_row := mini(game.loadout.size(), 14)
+	loadout_cells(Vector2(top.x - per_row * CELL / 2.0, top.y + 40), maxi(per_row, 1), tone)

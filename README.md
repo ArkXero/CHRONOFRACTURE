@@ -56,3 +56,4 @@ Chronofracture has 3 distinct dimensions you can visit, each with their own uniq
 ## Acknowledgements of Assets
 
   - [Assets Doc](https://docs.google.com/document/d/1EdTIvee0Juc90kRs32-u7YAmP-znKXG8OJ6317_iEYg/edit?usp=sharing)
+  - Sound effects: public domain (CC0) packs from itch.io, credited in [sfx/CREDITS.md](sfx/CREDITS.md)
