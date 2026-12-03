@@ -88,8 +88,7 @@ func clear_wave() -> void:
 	if local == 2:
 		say("STABILIZED: death here now means rebirth, not the end")
 	if waves % 2 == 0:
-		phase = "pick" # the Sword comes first; other melee forms are only offered once you have one
-		scene = 0.0
+		cut("pick") # the Sword comes first; other melee forms are only offered once you have one
 		var armed: bool = combat.stats.melee > 0
 		choices = Data.UPGRADES[universe].filter(func(up): return not up[0] in Data.MELEE or (up[0] == "Sword") != armed)
 		choices.shuffle()
@@ -100,20 +99,14 @@ func clear_wave() -> void:
 
 func die() -> void:
 	if boss or local < 2:
-		phase = "fallen" if boss else "over" # Loki's own game over only leads back to the main menu
-		scene = 0.0
+		cut("fallen" if boss else "over") # Loki's own game over only leads back to the main menu
 		return
 	paradox += 1
 	warp((universe + randi_range(1, 2)) % 3) # a random *other* universe
 
 
-func taunt() -> void: # the fight holds still while Loki speaks
-	phase = "taunt"
-	scene = 0.0
-
-
-func finale() -> void: # Loki is beaten: his death plays out before the ending
-	phase = "finale"
+func cut(to: String) -> void: # enter a phase that plays out over time: a pick, Loki's taunt or death, or a game over
+	phase = to
 	scene = 0.0
 
 
@@ -179,45 +172,58 @@ func _process(d: float) -> void:
 		return
 	toast_t -= d
 	if phase in ["pick", "taunt", "finale", "fallen"]:
-		var before := scene
-		scene += d
-		if phase == "taunt" and scene >= Data.TAUNT_TIME:
-			phase = "play"
-		elif phase == "finale":
-			if before < Data.FINALE.burst and scene >= Data.FINALE.burst: # hidden in the flash: only his crown is left
-				combat.vanish()
-			if scene >= Data.FINALE.end:
-				clear_wave()
+		advance_scene(d)
 	if phase == "cine":
-		var beat: Dictionary = Data.CINE
-		var before := cine
-		cine += d
-		if before < beat.dark and cine >= beat.dark: # hidden inside the portal: set up the run where it spits you out
-			new_run(false, dest)
-		if cine >= beat.dark: # you drop out of the sky into the new world
-			var fall := clampf((cine - beat.dark) / (beat.land - beat.dark), 0, 1)
-			combat.pos.y = combat.ground() - combat.HALF - 420 * (1 - fall * fall)
-			combat.vel_y = combat.JUMP if fall < 1 else 0.0
-		gui = clampf((cine - beat.fade) / (beat.end - beat.fade), 0, 1)
-		if cine >= beat.end:
-			start_wave()
+		advance_cine(d)
 	if phase == "shift":
-		var before := shift
-		shift += d
-		if before < Data.SHIFT and shift >= Data.SHIFT: # hidden behind the closed rift: swap worlds
-			combat.clear()
-			combat.pickups.clear()
-			if dest < 0:
-				boss = true
-			else:
-				universe = dest
-				local = 0
-				combat.hp = combat.stats.maxhp
-				combat.arrive()
-		elif shift >= Data.SHIFT * 2:
-			if dest >= 0:
-				say("REBIRTH into %s   ·   Paradox %d: enemies grow stronger   ·   mastery lost" % [uni().name, paradox])
-			start_wave()
+		advance_shift(d)
+
+
+func passed(before: float, now: float, mark: float) -> bool: # a clock reached mark this frame
+	return before < mark and now >= mark
+
+
+func advance_scene(d: float) -> void: # Loki's taunt ends on its own; his death leaves the crown, then the ending
+	var before := scene
+	scene += d
+	if phase == "taunt" and scene >= Data.TAUNT_TIME:
+		phase = "play"
+	elif phase == "finale":
+		if passed(before, scene, Data.FINALE.burst): # hidden in the flash: only his crown is left
+			combat.vanish()
+		if scene >= Data.FINALE.end:
+			clear_wave()
+
+
+func advance_cine(d: float) -> void: # the opening cutscene, beat by beat (see Data.CINE)
+	var beat: Dictionary = Data.CINE
+	var before := cine
+	cine += d
+	if passed(before, cine, beat.dark): # hidden inside the portal: set up the run where it spits you out
+		new_run(false, dest)
+	if cine >= beat.dark: # you drop out of the sky into the new world
+		var fall := clampf((cine - beat.dark) / (beat.land - beat.dark), 0, 1)
+		combat.pos.y = combat.ground() - combat.HALF - 420 * (1 - fall * fall)
+		combat.vel_y = combat.JUMP if fall < 1 else 0.0
+	gui = clampf((cine - beat.fade) / (beat.end - beat.fade), 0, 1)
+	if cine >= beat.end:
+		start_wave()
+
+
+func advance_shift(d: float) -> void: # the rift closes, worlds swap behind it, then it opens and the fight resumes
+	var before := shift
+	shift += d
+	if passed(before, shift, Data.SHIFT): # hidden behind the closed rift: swap worlds
+		combat.clear()
+		combat.pickups.clear()
+		if dest < 0:
+			boss = true
+		else:
+			enter(dest)
+	elif shift >= Data.SHIFT * 2:
+		if dest >= 0:
+			say("REBIRTH into %s   ·   Paradox %d: enemies grow stronger   ·   mastery lost" % [uni().name, paradox])
+		start_wave()
 
 
 func _input(ev: InputEvent) -> void:
@@ -228,43 +234,48 @@ func _input(ev: InputEvent) -> void:
 			if cine < Data.CINE.dark:
 				new_run(false, dest)
 			cine = Data.CINE.end
-		return
-	if phase == "fallen": # beaten by Loki: the only way on is back to the main menu
-		var click: bool = ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT and hud.main_rect().has_point(ev.position)
+	elif phase == "fallen": # beaten by Loki: the only way on is back to the main menu
+		var click: bool = Data.left_click(ev) and hud.main_rect().has_point(ev.position)
 		if scene > 1.0 and (click or ev.is_action_pressed("ui_accept")):
 			main_menu()
 			get_viewport().set_input_as_handled()
-		return
-	if ev.is_action_pressed("ui_cancel"):
+	elif ev.is_action_pressed("ui_cancel"):
 		paused = not paused
 		menu = 0
-		return
-	if paused:
-		var count := Data.MENU.size()
-		if ev.is_action_pressed("ui_down"):
-			menu = (menu + 1) % count
-		elif ev.is_action_pressed("ui_up"):
-			menu = (menu + count - 1) % count
-		elif ev.is_action_pressed("ui_accept"):
-			choose(menu)
-		elif ev is InputEventMouse:
-			for i in count:
-				if hud.menu_rect(i).has_point(hud.get_global_mouse_position()):
-					menu = i
-					if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
-						choose(i)
-		get_viewport().set_input_as_handled()
-		return
-	if phase in Data.SCREENS and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT and hud.main_rect().has_point(ev.position):
+	elif paused:
+		pause_input(ev)
+	else:
+		run_input(ev)
+
+
+func pause_input(ev: InputEvent) -> void:
+	var count := Data.MENU.size()
+	if ev.is_action_pressed("ui_down"):
+		menu = (menu + 1) % count
+	elif ev.is_action_pressed("ui_up"):
+		menu = (menu + count - 1) % count
+	elif ev.is_action_pressed("ui_accept"):
+		choose(menu)
+	elif ev is InputEventMouse:
+		for i in count:
+			if hud.menu_rect(i).has_point(hud.get_global_mouse_position()):
+				menu = i
+				if Data.left_click(ev):
+					choose(i)
+	get_viewport().set_input_as_handled()
+
+
+func run_input(ev: InputEvent) -> void: # ending screens, upgrade picks, and cutting Loki short
+	var click := Data.left_click(ev)
+	if phase in Data.SCREENS and click and hud.main_rect().has_point(ev.position):
 		main_menu()
 		get_viewport().set_input_as_handled()
-		return
-	if phase in Data.SCREENS and (ev.is_action_pressed("ui_accept") or (ev is InputEventMouseButton and ev.pressed)):
+	elif phase in Data.SCREENS and (ev.is_action_pressed("ui_accept") or (ev is InputEventMouseButton and ev.pressed)):
 		new_run(phase == "over") # after a death, abilities come back at level 1
 		start_wave()
 	elif phase == "pick" and ev is InputEventKey and ev.pressed and ev.physical_keycode in [KEY_1, KEY_2, KEY_3]:
 		take(choices[ev.physical_keycode - KEY_1])
-	elif phase == "pick" and scene > 0.4 and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT: # the short wait keeps a click meant for the fight from choosing
+	elif phase == "pick" and scene > 0.4 and click: # the short wait keeps a click meant for the fight from choosing
 		for i in 3:
 			if hud.pick_rect(i).has_point(ev.position):
 				take(choices[i])

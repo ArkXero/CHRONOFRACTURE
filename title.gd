@@ -1,9 +1,7 @@
-extends Node2D
+extends "res://ui.gd"
 ## The front of the game: the main menu with its options, admin and keybinds pages, then the opening cutscene that throws you into a run.
 ## Sound lives here too: the Music and SFX buses, their remembered volumes, the music itself and the menu's blips.
 
-const Data := preload("res://data.gd")
-const INK := Color("07030f") # the dark inside a rift
 const DUSK := Color(0.06, 0.02, 0.12, 0.6) # dims the ballroom behind the menu
 const LIT := Color("ffd24a")
 const DIM := Color(1, 1, 1, 0.7)
@@ -17,23 +15,13 @@ var volume := [0.6, 0.8] # per Data.BUSES, 0..1
 var grab := -1 # volume slider the mouse is dragging, else -1
 var clock := 0.0
 var song := "" # the music track now playing
-var panel := StyleBoxTexture.new()
 var music := AudioStreamPlayer.new()
 var blip := AudioStreamPlayer.new()
 
-@onready var game = get_parent()
-@onready var combat = $"../Combat"
-@onready var button: Texture2D = load("res://gui/button.png") # 4 frames of 96x24: plain, lit, pressed, dim
-@onready var bar: Texture2D = load("res://gui/bar.png")
-@onready var header: Texture2D = load("res://gui/header.png")
-@onready var font: Font = load(Data.FONT)
-@onready var icons: Texture2D = load(Data.ICON_SHEET % [16, 16])
 
 
 func _ready() -> void:
-	texture_filter = TEXTURE_FILTER_NEAREST
-	panel.texture = load("res://gui/panel.png")
-	panel.set_texture_margin_all(24)
+	super()
 	var saved := ConfigFile.new()
 	saved.load(Data.SETTINGS) # no file yet just leaves the defaults
 	for i in Data.BUSES.size():
@@ -225,7 +213,7 @@ func draw_menu(size: Vector2) -> void:
 	var hint := "UP / DOWN or mouse  ·  ENTER select"
 	if page == "main":
 		draw_title(Vector2(mid.x, mid.y - 150), 1.0, 1.0)
-		box(Rect2(mid.x - 192, mid.y - 92, 384, 380))
+		box(Rect2(mid.x - 192, mid.y - 92, 384, 380), 4.0)
 	elif page == "options":
 		hint = "LEFT / RIGHT or drag to adjust  ·  ESC back"
 		plate(Rect2(mid.x - 300, mid.y - 210, 600, 460), "OPTIONS")
@@ -233,9 +221,7 @@ func draw_menu(size: Vector2) -> void:
 			var r := rect(i)
 			var tone := Color.WHITE if pick == i else DIM
 			text(Vector2(mid.x - 240, r.position.y + 36), Data.BUSES[i].to_upper(), left, -1, 20, tone)
-			draw_rect(Rect2(r.position + Vector2(18, 21), Vector2(249, 15)), Color(0.08, 0.04, 0.12))
-			draw_rect(Rect2(r.position + Vector2(18, 21), Vector2(249 * volume[i], 15)), LIT if pick == i else Color("c2185b"))
-			draw_texture_rect(bar, r, false)
+			meter(r.position, volume[i], LIT if pick == i else Color("c2185b"))
 			text(Vector2(r.end.x + 14, r.position.y + 36), "%d%%" % roundi(volume[i] * 100), left, -1, 18, tone)
 	elif page == "admin":
 		hint = "click or ENTER: one more level  ·  right click or LEFT: one less  ·  every new run starts with these"
@@ -247,7 +233,7 @@ func draw_menu(size: Vector2) -> void:
 			var level: int = game.admin.get(powers[i][0], 0)
 			if pick == i:
 				draw_rect(r, Color(1, 1, 1, 0.14))
-			draw_texture_rect_region(icons, Rect2(r.position, Vector2(32, 32)), Rect2(Vector2(Data.ICONS[powers[i][0]]) * 16, Vector2(16, 16)), Color.WHITE if level else Color(1, 1, 1, 0.45))
+			icon(powers[i][0], r.position, 16, 2, Color.WHITE if level else Color(1, 1, 1, 0.45))
 			text(r.position + Vector2(42, 22), powers[i][0], left, -1, 15, LIT if level else DIM)
 			if level:
 				text(r.position + Vector2(0, 22), "Lv %d" % level, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 8, 15, LIT)
@@ -263,15 +249,13 @@ func draw_menu(size: Vector2) -> void:
 			text(Vector2(r.position.x + 194, y + i * 34), Data.KEYS[i][1], left, -1, 16)
 		for i in Data.ABILITIES.size():
 			var a: Array = Data.ABILITIES[i]
-			draw_texture_rect_region(icons, Rect2(mid.x + 10, y + i * 34 - 24, 32, 32), Rect2(Vector2(Data.ICONS[a[2]]) * 16, Vector2(16, 16)))
+			icon(a[2], Vector2(mid.x + 10, y + i * 34 - 24), 16, 2)
 			text(Vector2(mid.x + 56, y + i * 34), a[1], left, -1, 16, LIT)
 			text(Vector2(mid.x + 126, y + i * 34), a[2], left, -1, 16)
 	for i in rows():
 		if dial(i):
 			continue
-		var r := rect(i)
-		draw_texture_rect_region(button, r, Rect2(96 if i == pick else 288, 0, 96, 24))
-		text(Vector2(r.position.x, r.position.y + 43), label(i), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 17, Color.WHITE if i == pick else DIM)
+		draw_button(rect(i), label(i), 1 if i == pick else 3, Color.WHITE if i == pick else DIM)
 	text(Vector2(0, size.y - 12), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x, 13, DIM)
 
 
@@ -291,9 +275,7 @@ func draw_opening(size: Vector2) -> void: # the cutscene, beat by beat (see Data
 		draw_set_transform(Vector2.ZERO)
 		var gate := Vector2(size.x * 0.68, floor_y - 170) + quake
 		var stand := Vector2(size.x * lerpf(0.14, 0.42, minf(t / beat.walk, 1)), floor_y - combat.HALF) + quake
-		for i in 14: # static: bands of the destination's colour tearing across the room
-			var y := fposmod(sin(i * 91.7 + floorf(clock * 24) * 13.1) * 43758.5, 1.0) * size.y
-			draw_rect(Rect2(0, floorf(y / 4) * 4, size.x, 4 + i % 3 * 4), Color(col, 0.3 * omen))
+		rift_static(Color(col, 0.3 * omen), clock) # static: bands of the destination's colour tearing across the room
 		if t < beat.rip: # a bright seam where it will open
 			draw_rect(Rect2(gate.x - 6, gate.y - 70 * omen, 12, 140 * omen), Color(col, 0.5))
 			draw_rect(Rect2(gate.x - 2, gate.y - 70 * omen, 4, 140 * omen), Color.WHITE)
@@ -305,7 +287,7 @@ func draw_opening(size: Vector2) -> void: # the cutscene, beat by beat (see Data
 			draw_circle(gate, r, INK)
 			for i in 3: # the swirl inside
 				draw_arc(gate, r * (0.8 - i * 0.25), clock * (4 + i * 2), clock * (4 + i * 2) + 4, 24, Color(col, 0.55 - i * 0.12), 4)
-			rim(gate, r, col)
+			rim(gate, r, col, clock)
 		draw_set_transform(Vector2(stand.x, floor_y + quake.y), 0, Vector2(1, 0.22)) # your shadow stays on the floor, thinning as you leave it
 		draw_circle(Vector2.ZERO, 20, Color(0, 0, 0, 0.35 * (1 - pull)))
 		draw_set_transform(Vector2.ZERO)
@@ -319,9 +301,7 @@ func draw_opening(size: Vector2) -> void: # the cutscene, beat by beat (see Data
 		var open := clampf((t - beat.dark) / (beat.land - beat.dark), 0, 1)
 		if open < 1: # the rift irises open on where you land
 			var eye := Vector2(combat.pos.x - combat.cam, combat.ground() - combat.HALF)
-			var hole := open * open * size.length() * 0.75
-			draw_arc(eye, hole + size.length(), 0, TAU, 96, INK, size.length() * 2)
-			rim(eye, hole, col)
+			iris(eye, open * open * size.length() * 0.75, col, clock)
 		if t >= beat.title: # the title pops in past full size and settles, then fades as the GUI arrives
 			var pop := clampf((t - beat.title) / 0.4, 0, 1) - 1
 			draw_rect(full, Color(1, 1, 1, -0.45 * pop))
@@ -349,17 +329,6 @@ func draw_title(at: Vector2, zoom: float, alpha: float) -> void: # the game's na
 	draw_set_transform(Vector2.ZERO)
 
 
-func rim(eye: Vector2, r: float, col: Color) -> void: # a rift's edge: broken arcs turning against each other, and shards flung off them
-	for i in 3:
-		for j in 6:
-			var a := clock * 5 * (1 if i % 2 == 0 else -1) + j * TAU / 6 + i
-			draw_arc(eye, r + 6 + i * 10, a, a + 0.7, 12, Color.WHITE if i == 0 else Color(col, 0.9 - i * 0.25), 6 - i)
-	for j in 10:
-		var a := j * TAU / 10 - clock * 3
-		var far := r + 30 + fposmod(clock * 220 + j * 37, 90)
-		draw_line(eye + Vector2.from_angle(a) * (r + 24), eye + Vector2.from_angle(a) * far, Color(col, 0.7), 4)
-
-
 func hero(striding: bool, t: float, at: Vector2, zoom := 1.0, turn := 0.0) -> void: # you, facing right as combat.gd draws you (at = body centre), but free to spin and shrink
 	var k: Dictionary = Data.SPRITES[Data.HERO]
 	var col: int = [0, 1, 2, 1][int(t * 8) % 4] if striding else 1
@@ -369,17 +338,6 @@ func hero(striding: bool, t: float, at: Vector2, zoom := 1.0, turn := 0.0) -> vo
 
 
 func plate(r: Rect2, title: String) -> void: # a panel with a named header plaque on its top edge
-	box(r)
+	box(r, 4.0)
 	draw_texture_rect(header, Rect2(r.get_center().x - 144, r.position.y - 26, 288, 96), false)
 	text(Vector2(r.position.x, r.position.y + 30), title, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 22)
-
-
-func box(r: Rect2) -> void: # a nine-slice panel from the GUI pack, at 4x
-	draw_set_transform(r.position, 0, Vector2(4, 4))
-	draw_style_box(panel, Rect2(Vector2.ZERO, r.size / 4))
-	draw_set_transform(Vector2.ZERO)
-
-
-func text(at: Vector2, body: String, align: HorizontalAlignment, width: float, font_size: int, color := Color.WHITE) -> void: # outlined, so it reads over any backdrop
-	draw_multiline_string_outline(font, at, body, align, width, font_size, -1, 6, Color(0, 0, 0, 0.85))
-	draw_multiline_string(font, at, body, align, width, font_size, -1, color)

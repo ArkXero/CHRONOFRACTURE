@@ -122,19 +122,30 @@ func _process(d: float) -> void:
 			corpses.erase(c)
 	if game.phase in Data.SCREENS:
 		cam += 40 * d # ending screens drift past the scenery
-	var size := get_viewport_rect().size
+	var width := get_viewport_rect().size.x
 	if game.phase == "taunt": # the camera finds Loki while he speaks
-		cam = lerpf(cam, clampf(chief().pos.x - size.x / 2, 0, WORLD - size.x), minf(1, 5 * d))
+		cam = lerpf(cam, clampf(chief().pos.x - width / 2, 0, WORLD - width), minf(1, 5 * d))
 	if game.phase != "play":
 		walking = false
 		return
-	var floor_y := ground()
 	var mouse := aim_point()
 	var aim := pos.angle_to_point(mouse)
 	var power: float = stats.dmg * pow(Data.MASTERY, game.local)
 	for k in cd:
 		cd[k] -= d
+	move_player(d, mouse)
+	use_weapons(d, mouse, aim, power)
+	use_abilities(mouse, aim, power)
+	var ed := d * (0.3 if slowmo() else 1.0) # enemy time
+	update_shots(d, ed)
+	update_enemies(d, ed, power)
+	update_blasts(d, ed)
+	reap_dead()
+	update_pickups(d)
+	check_outcome()
 
+
+func move_player(d: float, mouse: Vector2) -> void: # walk, jump, land, and bring the camera along
 	var run := float(int(held(KEY_D)) - int(held(KEY_A)))
 	walking = run != 0
 	face = 1.0 if mouse.x >= pos.x else -1.0
@@ -147,8 +158,11 @@ func _process(d: float) -> void:
 	if vel_y >= 0 and pos.y >= rest - HALF:
 		pos.y = rest - HALF
 		vel_y = 0.0
-	cam = lerpf(cam, clampf(pos.x - size.x / 2, 0, WORLD - size.x), minf(1, 8 * d))
+	var width := get_viewport_rect().size.x
+	cam = lerpf(cam, clampf(pos.x - width / 2, 0, WORLD - width), minf(1, 8 * d))
 
+
+func use_weapons(d: float, mouse: Vector2, aim: float, power: float) -> void: # the gun, melee form, Spell Book, Nova and orbiting blades
 	var bow: int = stats.crossbow
 	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and cd.fire <= 0: # full auto: holding the button keeps firing
 		cd.fire = (0.75 if bow else 0.3) / stats.rate
@@ -160,8 +174,6 @@ func _process(d: float) -> void:
 			if pos.distance_to(e.pos) < m[0] + e.r and absf(angle_difference(aim, pos.angle_to_point(e.pos))) <= m[1]:
 				hit(e, m[3] * (0.5 + 0.5 * stats.melee) * power)
 				cd.melee = m[2]
-	if cast("cannon", KEY_R, 2.0):
-		fire(aim, 30 * stats.cannon * power, 0, 8, 80, 400)
 	if stats.gauntlet > 0:
 		if held(KEY_F) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 			charge = minf(charge + d, 1.5)
@@ -181,7 +193,13 @@ func _process(d: float) -> void:
 		cd.nova = 3.0
 		boom(pos, 130, 30 * stats.nova * power, 0.15)
 	for i in stats.blades:
-		zap(blade(i), 12, 90 * power * d)
+		zap(pos + Vector2.from_angle(blade_turn(i)) * 60, 12, 90 * power * d)
+
+
+func use_abilities(mouse: Vector2, aim: float, power: float) -> void: # the keyed abilities, each on its own cooldown
+	var floor_y := ground()
+	if cast("cannon", KEY_R, 2.0):
+		fire(aim, 30 * stats.cannon * power, 0, 8, 80, 400)
 	if cast("blink", KEY_C, 4.0 / maxi(stats.blink, 1)):
 		pos = Vector2(clampf(mouse.x, 30, WORLD - 30), minf(mouse.y, floor_y - HALF))
 		vel_y = 0.0
@@ -194,10 +212,12 @@ func _process(d: float) -> void:
 	if cast("chrono", KEY_SHIFT, 12.0) and game.boss: # Loki has seen this before: he says so once, and ignores every other use
 		slips += 1
 		if slips == 1:
-			game.taunt()
-	var ed := d * (0.3 if slowmo() else 1.0) # enemy time
+			game.cut("taunt") # the fight holds still while Loki speaks
 
-	var view := Rect2(cam, 0, size.x, size.y).grow(60)
+
+func update_shots(d: float, ed: float) -> void: # theirs hit you; yours home, pierce, split and explode
+	var view := Rect2(Vector2(cam, 0), get_viewport_rect().size).grow(60)
+	var floor_y := ground()
 	for s in shots.duplicate():
 		if s.foe:
 			if s.pos.distance_to(pos) < 22 and hurt(s.dmg):
@@ -212,7 +232,7 @@ func _process(d: float) -> void:
 					s.pierce -= 1
 					if s.boom > 0:
 						boom(s.pos, s.boom, s.dmg, 0.05)
-					if bow >= 2 and s.r == 5: # crossbow bolts split into two smaller ones
+					if stats.crossbow >= 2 and s.r == 5: # crossbow bolts split into two smaller ones
 						for a in [-0.6, 0.6]:
 							fire(s.vel.angle() + a, s.dmg * 0.5, 0, 4, 0).merge({pos = e.pos, hit = [e]}, true)
 			if s.pierce < 0:
@@ -221,32 +241,14 @@ func _process(d: float) -> void:
 		if not view.has_point(s.pos) or s.pos.y > floor_y + 6: # left the screen or buried in the ground
 			shots.erase(s)
 
+
+func update_enemies(d: float, ed: float, power: float) -> void: # move, burn, bite and shoot
 	for e in enemies:
 		var k: float = (d if e.boss and slips % 2 == 1 else ed) * (0.4 if e.slow > 0 else 1.0)
 		var prey = nearest(e.pos, e) if e.hack > 0 else null # hacked enemies hunt their allies
 		var goal: Vector2 = pos if prey == null else prey.pos
 		var dist: float = e.pos.distance_to(goal)
-		var keep: float = e.rng if prey == null else 0.0 # ranged enemies hold their distance
-		var gap: float = goal.x - e.pos.x + (e.off if keep == 0 else 0.0) # melee ones spread out a little instead of stacking
-		var step := 0.0 if absf(absf(gap) - keep) < 6 else signf(absf(gap) - keep) * signf(gap)
-		e.pos.x += step * e.spd * k
-		e.moving = step != 0
-		if absf(goal.x - e.pos.x) > 4:
-			e.face = signf(goal.x - e.pos.x)
-		if e.fly: # flyers follow you vertically too; gravity and ledges never pin them down
-			e.pos.x = clampf(e.pos.x, e.r, WORLD - e.r) # ranged flyers must stay reachable at the stage edges
-			var height := clampf(goal.y - e.hover + sin(clock * 3 + e.off) * 16, 72, floor_y - e.r - 24)
-			e.pos.y = move_toward(e.pos.y, height, e.spd * k)
-		else:
-			var stand: float = surface(e.pos.x, e.pos.y + e.r, e.r * 0.5) - e.r
-			var climb: bool = goal.y < e.pos.y - 40 and absf(gap) < 260
-			if absf(e.pos.y - stand) < 1 and (climb or (e.weave > 0 and sin(e.t * 3) > 0.95)):
-				e.vy = -JUMP * (0.9 if climb else 0.75 * e.weave)
-			e.vy += GRAVITY * k
-			e.pos.y += e.vy * k
-			if e.vy >= 0 and e.pos.y >= stand:
-				e.pos.y = stand
-				e.vy = 0.0
+		move_enemy(e, goal, e.rng if prey == null else 0.0, k) # ranged enemies hold their distance from you
 		e.t += k
 		e.slow -= d
 		e.hack -= d
@@ -272,6 +274,27 @@ func _process(d: float) -> void:
 			else:
 				shoot(e, at)
 
+
+func move_enemy(e: Dictionary, goal: Vector2, keep: float, k: float) -> void: # walk to keep distance from goal, hopping and climbing, or fly there
+	var gap: float = goal.x - e.pos.x + (e.off if keep == 0 else 0.0) # melee ones spread out a little instead of stacking
+	var step := 0.0 if absf(absf(gap) - keep) < 6 else signf(absf(gap) - keep) * signf(gap)
+	e.pos.x += step * e.spd * k
+	e.moving = step != 0
+	if absf(goal.x - e.pos.x) > 4:
+		e.face = signf(goal.x - e.pos.x)
+	if e.fly: # flyers follow you vertically too; gravity and ledges never pin them down
+		e.pos.x = clampf(e.pos.x, e.r, WORLD - e.r) # ranged flyers must stay reachable at the stage edges
+		var height := clampf(goal.y - e.hover + sin(clock * 3 + e.off) * 16, 72, ground() - e.r - 24)
+		e.pos.y = move_toward(e.pos.y, height, e.spd * k)
+	else:
+		var stand: float = surface(e.pos.x, e.pos.y + e.r, e.r * 0.5) - e.r
+		var climb: bool = goal.y < e.pos.y - 40 and absf(gap) < 260
+		if absf(e.pos.y - stand) < 1 and (climb or (e.weave > 0 and sin(e.t * 3) > 0.95)):
+			e.vy = -JUMP * (0.9 if climb else 0.75 * e.weave)
+		fall(e, stand, k)
+
+
+func update_blasts(d: float, ed: float) -> void: # fuses burn down; yours hit enemies, theirs hit you
 	for b in blasts.duplicate():
 		b.t -= d if b.mine else ed
 		if b.t <= 0:
@@ -282,7 +305,9 @@ func _process(d: float) -> void:
 			elif b.pos.distance_to(pos) < b.r:
 				hurt(b.dmg)
 
-	for e in enemies.filter(func(x): return x.hp <= 0 and not x.boss): # Loki's own end is the finale, below
+
+func reap_dead() -> void: # the fallen leave a corpse, maybe a health pack, and set off their banes
+	for e in enemies.filter(func(x): return x.hp <= 0 and not x.boss): # Loki's own end is the finale, in check_outcome
 		enemies.erase(e)
 		corpses.append({pos = e.pos, r = e.r, face = e.face, boss = e.boss, kind = e.kind, t = 0.0})
 		hp = minf(hp + stats.leech, stats.maxhp)
@@ -294,13 +319,10 @@ func _process(d: float) -> void:
 			if o.bane == "berserker":
 				o.spd *= 1.2
 
-	for p in pickups.duplicate(): # health packs pop up, settle on the ground, and wait until you can use them
-		var stand := surface(p.pos.x, p.pos.y + 18, 10.0) - 18
-		p.vy += GRAVITY * d
-		p.pos.y += p.vy * d
-		if p.vy >= 0 and p.pos.y >= stand:
-			p.pos.y = stand
-			p.vy = 0.0
+
+func update_pickups(d: float) -> void: # health packs pop up, settle on the ground, and wait until you can use them
+	for p in pickups.duplicate():
+		fall(p, surface(p.pos.x, p.pos.y + 18, 10.0) - 18, d)
 		p.t -= d
 		if hp < stats.maxhp and p.pos.distance_to(pos) < 44:
 			hp = minf(hp + stats.maxhp * Data.HEAL, stats.maxhp)
@@ -308,16 +330,26 @@ func _process(d: float) -> void:
 		elif p.t <= 0:
 			pickups.erase(p)
 
+
+func check_outcome() -> void: # death is resolved once, and always before a wave can be awarded
 	var loki = chief()
-	if hp <= 0: # death is resolved once, and always before a wave can be awarded
+	if hp <= 0:
 		game.die()
 	elif loki != null and loki.hp <= 0: # everything stops for his death
 		shots.clear()
 		blasts.clear()
 		beams.clear()
-		game.finale()
+		game.cut("finale") # Loki is beaten: his death plays out before the ending
 	elif enemies.is_empty():
 		game.clear_wave()
+
+
+func fall(body: Dictionary, stand: float, k: float) -> void: # gravity on an enemy or pickup, landing it at pos.y = stand
+	body.vy += GRAVITY * k
+	body.pos.y += body.vy * k
+	if body.vy >= 0 and body.pos.y >= stand:
+		body.pos.y = stand
+		body.vy = 0.0
 
 
 func chief(): # Loki while he is on stage, else null
@@ -410,26 +442,20 @@ func slowmo() -> bool:
 	return cd.chrono > 10.0 - stats.get("chrono", 0)
 
 
-func tint() -> Color: # colour of your first imbued element
-	for k in Data.ELEMENTS:
+func tint(beam := false) -> Color: # colour of your first imbued element, or of the Spell Book beam it gives
+	var colors: Dictionary = Data.BEAM if beam else Data.ELEMENTS
+	for k in colors:
 		if stats[k] > 0:
-			return Data.ELEMENTS[k]
-	return Color.WHITE
-
-
-func beam_tint() -> Color:
-	for k in Data.BEAM:
-		if stats[k] > 0:
-			return Data.BEAM[k]
-	return Data.BEAM_PLAIN
+			return colors[k]
+	return Data.BEAM_PLAIN if beam else Color.WHITE
 
 
 func book(target: Vector2) -> Vector2: # where the Spell Book is held: just ahead of the player, toward the target
 	return pos + pos.direction_to(target) * 34
 
 
-func blade(i: int) -> Vector2:
-	return pos + Vector2.from_angle(Time.get_ticks_msec() / 250.0 + i * TAU / stats.blades) * 60
+func blade_turn(i: int) -> float: # the angle of orbiting blade i around you
+	return Time.get_ticks_msec() / 250.0 + i * TAU / stats.blades
 
 
 func backdrop() -> Dictionary:
@@ -469,73 +495,26 @@ func art(path: String) -> Texture2D:
 
 func _draw() -> void:
 	var size := get_viewport_rect().size
-	var u: Dictionary = game.uni()
-	var floor_y := ground()
 	if game.fronted(): # title.gd fills the screen
 		return
-	draw_backdrop(size, u, floor_y)
+	draw_backdrop(size, game.uni())
 	if game.phase in Data.SCREENS:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.65))
 		return
-	var aim := pos.angle_to_point(aim_point())
 	if slowmo():
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.3, 1, 0.7, 0.1))
 	to_stage()
 	draw_platforms()
-	for b in blasts:
-		if not b.mine: # enemy blasts warn you: sparks racing round the edge of where it will hit
-			for j in 18:
-				var a := j * TAU / 18 + clock * 2.5
-				draw_rect(Rect2((b.pos + Vector2.from_angle(a) * b.r).snappedf(4), Vector2(4, 4)), Color(1, 0.5 + 0.4 * sin(clock * 20 + j), 0.1))
-		elif b.t > 0.1: # your grenade drops in before it bursts
-			draw_texture_rect_region(art(Data.ICON_SHEET % [32, 32]), Rect2(b.pos + Vector2(-16, -16 - b.t * 420), Vector2(32, 32)), Rect2(Vector2(Data.ICONS.Grenades) * 32, Vector2(32, 32)))
-	for b in bursts: # 9 frames over half a second, scaled to the blast's reach
-		draw_sprite(art(Data.EXPLOSION), Rect2(mini(int(b.t * 18), 8) * 112, 0, 112, 128), b.pos, Vector2(56, 70), b.r / 44.0, 1.0, Color.WHITE)
+	draw_blasts()
 	for c in corpses:
-		if not c.boss:
-			if Data.SPRITES[c.kind].has("boom"):
-				draw_sprite(art(Data.EXPLOSION), Rect2(mini(int(c.t * 10), 8) * 112, 0, 112, 128), c.pos, Vector2(56, 64), 2.0, 1.0, Color.WHITE)
-			else:
-				draw_actor(c.kind, "Death", c.t, c.pos + Vector2(0, c.r), c.face, Color(1, 1, 1, minf(1, (0.9 - c.t) * 4)), false)
-	for e in enemies:
-		var feet: Vector2 = e.pos + Vector2(0, e.r)
-		var mod := Color.SKY_BLUE if e.slow > 0 else Color.WHITE
-		draw_shadow(feet.x, surface(feet.x, feet.y), e.r * 0.8)
-		if e.fly:
-			if Data.SPRITES[e.kind].get("jets", false):
-				for dx in [-9, 9]:
-					draw_rect(Rect2(feet + Vector2(dx - 4, -4), Vector2(8, 18 + 8 * sin(clock * 40))), Color("3df0ff"))
-			else:
-				for j in 3: # a drifting trail beneath the levitating skulls and spirits
-					draw_circle(feet + Vector2(sin(clock * 4 + j) * 8, 6 + j * 10), 6 - j, Color(u.col, 0.3 - j * 0.08))
-		if e.hack > 0 or e.bane:
-			draw_aura(feet, e.r, Data.BANES.get(e.bane, Color.CYAN) if e.hack <= 0 else Color.CYAN, e.pos.x)
-		if e.boss and game.phase == "finale":
-			draw_finale(e, feet)
-		elif e.boss:
-			var col: int = int(e.t * 6) % 3 if e.moving else 1
-			var surge: float = clampf((e.t / e.rate - 0.5) / 0.5, 0, 1) # he gathers power through the second half of each wind-up
-			for j in 10: # motes of light pulled into him, quicker and brighter as the attack nears
-				var pull := fposmod(clock * (1.5 + 2 * surge) + j * 0.31, 1.0)
-				var mote: Vector2 = e.pos + Vector2.from_angle(j * 2.4 + clock) * (1 - pull) * (e.r + 60)
-				draw_rect(Rect2(mote.snappedf(4), Vector2(4, 4)), Color(0.6, 1, 0.65, surge * pull))
-			var glow := mod.lerp(Color(0.45, 1, 0.55), surge * (0.55 + 0.45 * sin(clock * 34))) # flickers emerald
-			var shake := Vector2(randf_range(-1, 1), randf_range(-1, 1)) * 3 * surge * surge # and trembles just before release
-			draw_sprite(art(Data.LOKI), Rect2(col * 96, 96 if e.face < 0 else 192, 96, 96), feet + shake, Vector2(48, 90), 1.5, 1.0, glow)
-		elif e.flinch > 0:
-			draw_actor(e.kind, "Hurt", (0.2 - e.flinch) * 2, feet, e.face, mod, false)
-		elif e.atk > 0:
-			draw_actor(e.kind, "Attack", (0.4 - e.atk) * 1.5, feet, e.face, mod, false)
+		if c.boss:
+			continue
+		if Data.SPRITES[c.kind].has("boom"):
+			draw_sprite(art(Data.EXPLOSION), Rect2(mini(int(c.t * 10), 8) * 112, 0, 112, 128), c.pos, Vector2(56, 64), 2.0, 1.0, Color.WHITE)
 		else:
-			draw_actor(e.kind, "Walk" if e.moving else "Idle", e.t, feet, e.face, mod)
-		if e.hp < e.max and not e.boss:
-			draw_rect(Rect2(e.pos.x - 21, e.pos.y - e.r - 15, 42, 6), Color(0, 0, 0, 0.7))
-			draw_rect(Rect2(e.pos.x - 20, e.pos.y - e.r - 14, 40 * clampf(e.hp / e.max, 0, 1), 4), Color.CRIMSON)
-		var label: String = "hacked" if e.hack > 0 else e.bane
-		if label:
-			var c: Color = Data.BANES.get(label, Color.CYAN)
-			draw_string_outline(font, e.pos + Vector2(-40, -e.r - 20), label, HORIZONTAL_ALIGNMENT_CENTER, 80, 12, 4, Color.BLACK)
-			draw_string(font, e.pos + Vector2(-40, -e.r - 20), label, HORIZONTAL_ALIGNMENT_CENTER, 80, 12, c)
+			draw_actor(c.kind, "Death", c.t, c.pos + Vector2(0, c.r), c.face, Color(1, 1, 1, minf(1, (0.9 - c.t) * 4)), false)
+	for e in enemies:
+		draw_enemy(e)
 	if crown != null:
 		draw_crown(crown)
 	for p in pickups:
@@ -543,25 +522,94 @@ func _draw() -> void:
 			continue
 		var at: Vector2 = p.pos + Vector2(0, sin(clock * 4 + p.pos.x) * 4)
 		draw_circle(at, 20, Color(1, 0.3, 0.3, 0.25 + 0.1 * sin(clock * 6)))
-		draw_texture_rect_region(art(Data.ICON_SHEET % [32, 32]), Rect2(at - Vector2(16, 16), Vector2(32, 32)), Rect2(Vector2(Data.HEART) * 32, Vector2(32, 32)))
+		draw_icon(Data.HEART, Rect2(at - Vector2(16, 16), Vector2(32, 32)))
 	for s in shots:
-		var c: Color = Color.ORANGE_RED if s.foe else tint()
-		if not s.foe and stats.crossbow > 0 and s.r <= 5: # crossbow bolts are arrows
-			draw_set_transform(s.pos - Vector2(roundf(cam), 0), s.vel.angle(), Vector2(2.5, 2.5))
-			draw_texture(art(Data.ARROW), Vector2(-16, -16), c)
-			to_stage()
-		else: # everything else is a glowing bolt with a short trail
-			draw_line(s.pos - s.vel.normalized() * s.r * 4, s.pos, Color(c, 0.45), s.r * 1.2)
-			draw_circle(s.pos, s.r + 3, Color(c, 0.3))
-			draw_circle(s.pos, s.r, c)
+		draw_shot(s)
+	draw_blades()
+	draw_hero(pos.angle_to_point(aim_point()))
+	draw_set_transform(Vector2.ZERO)
+
+
+func draw_blasts() -> void: # warnings and grenades before they go off, then the explosions
+	for b in blasts:
+		if not b.mine: # enemy blasts warn you: sparks racing round the edge of where it will hit
+			for j in 18:
+				var a := j * TAU / 18 + clock * 2.5
+				draw_rect(Rect2((b.pos + Vector2.from_angle(a) * b.r).snappedf(4), Vector2(4, 4)), Color(1, 0.5 + 0.4 * sin(clock * 20 + j), 0.1))
+		elif b.t > 0.1: # your grenade drops in before it bursts
+			draw_icon(Data.ICONS.Grenades, Rect2(b.pos + Vector2(-16, -16 - b.t * 420), Vector2(32, 32)))
+	for b in bursts: # 9 frames over half a second, scaled to the blast's reach
+		draw_sprite(art(Data.EXPLOSION), Rect2(mini(int(b.t * 18), 8) * 112, 0, 112, 128), b.pos, Vector2(56, 70), b.r / 44.0, 1.0, Color.WHITE)
+
+
+func draw_enemy(e: Dictionary) -> void: # shadow, flight trail, bane aura, the sprite in its current pose, health and label
+	var feet: Vector2 = e.pos + Vector2(0, e.r)
+	var mod := Color.SKY_BLUE if e.slow > 0 else Color.WHITE
+	draw_shadow(feet.x, surface(feet.x, feet.y), e.r * 0.8)
+	if e.fly:
+		if Data.SPRITES[e.kind].get("jets", false):
+			for dx in [-9, 9]:
+				draw_rect(Rect2(feet + Vector2(dx - 4, -4), Vector2(8, 18 + 8 * sin(clock * 40))), Color("3df0ff"))
+		else:
+			for j in 3: # a drifting trail beneath the levitating skulls and spirits
+				draw_circle(feet + Vector2(sin(clock * 4 + j) * 8, 6 + j * 10), 6 - j, Color(game.uni().col, 0.3 - j * 0.08))
+	if e.hack > 0 or e.bane:
+		draw_aura(feet, e.r, Data.BANES.get(e.bane, Color.CYAN) if e.hack <= 0 else Color.CYAN, e.pos.x)
+	if e.boss and game.phase == "finale":
+		draw_finale(e, feet)
+	elif e.boss:
+		draw_loki(e, feet, mod)
+	elif e.flinch > 0:
+		draw_actor(e.kind, "Hurt", (0.2 - e.flinch) * 2, feet, e.face, mod, false)
+	elif e.atk > 0:
+		draw_actor(e.kind, "Attack", (0.4 - e.atk) * 1.5, feet, e.face, mod, false)
+	else:
+		draw_actor(e.kind, "Walk" if e.moving else "Idle", e.t, feet, e.face, mod)
+	if e.hp < e.max and not e.boss:
+		draw_rect(Rect2(e.pos.x - 21, e.pos.y - e.r - 15, 42, 6), Color(0, 0, 0, 0.7))
+		draw_rect(Rect2(e.pos.x - 20, e.pos.y - e.r - 14, 40 * clampf(e.hp / e.max, 0, 1), 4), Color.CRIMSON)
+	var label: String = "hacked" if e.hack > 0 else e.bane
+	if label:
+		var c: Color = Data.BANES.get(label, Color.CYAN)
+		draw_string_outline(font, e.pos + Vector2(-40, -e.r - 20), label, HORIZONTAL_ALIGNMENT_CENTER, 80, 12, 4, Color.BLACK)
+		draw_string(font, e.pos + Vector2(-40, -e.r - 20), label, HORIZONTAL_ALIGNMENT_CENTER, 80, 12, c)
+
+
+func draw_loki(e: Dictionary, feet: Vector2, mod: Color) -> void: # he gathers power through the second half of each wind-up
+	var col: int = int(e.t * 6) % 3 if e.moving else 1
+	var surge: float = clampf((e.t / e.rate - 0.5) / 0.5, 0, 1)
+	for j in 10: # motes of light pulled into him, quicker and brighter as the attack nears
+		var pull := fposmod(clock * (1.5 + 2 * surge) + j * 0.31, 1.0)
+		var mote: Vector2 = e.pos + Vector2.from_angle(j * 2.4 + clock) * (1 - pull) * (e.r + 60)
+		draw_rect(Rect2(mote.snappedf(4), Vector2(4, 4)), Color(0.6, 1, 0.65, surge * pull))
+	var glow := mod.lerp(Color(0.45, 1, 0.55), surge * (0.55 + 0.45 * sin(clock * 34))) # flickers emerald
+	var shake := Vector2(randf_range(-1, 1), randf_range(-1, 1)) * 3 * surge * surge # and trembles just before release
+	draw_sprite(art(Data.LOKI), Rect2(col * 96, 96 if e.face < 0 else 192, 96, 96), feet + shake, Vector2(48, 90), 1.5, 1.0, glow)
+
+
+func draw_shot(s: Dictionary) -> void:
+	var c: Color = Color.ORANGE_RED if s.foe else tint()
+	if not s.foe and stats.crossbow > 0 and s.r <= 5: # crossbow bolts are arrows
+		draw_set_transform(s.pos - Vector2(roundf(cam), 0), s.vel.angle(), Vector2(2.5, 2.5))
+		draw_texture(art(Data.ARROW), Vector2(-16, -16), c)
+		to_stage()
+	else: # everything else is a glowing bolt with a short trail
+		draw_line(s.pos - s.vel.normalized() * s.r * 4, s.pos, Color(c, 0.45), s.r * 1.2)
+		draw_circle(s.pos, s.r + 3, Color(c, 0.3))
+		draw_circle(s.pos, s.r, c)
+
+
+func draw_blades() -> void:
 	for i in stats.blades:
-		var turn: float = Time.get_ticks_msec() / 250.0 + i * TAU / stats.blades
+		var turn := blade_turn(i)
 		for ghost in [[0.5, 0.2], [0.25, 0.4], [0.0, 1.0]]: # two fading after-images, then the sword itself, point leading
 			var a: float = turn - ghost[0]
 			draw_set_transform(pos + Vector2.from_angle(a) * 60 - Vector2(roundf(cam), 0), a + PI * 0.75, Vector2(1.5, 1.5))
-			draw_texture_rect_region(art(Data.ICON_SHEET % [32, 32]), Rect2(-16, -16, 32, 32), Rect2(Vector2(Data.ICONS.Sword) * 32, Vector2(32, 32)), Color(1, 1, 1, ghost[1]))
+			draw_icon(Data.ICONS.Sword, Rect2(-16, -16, 32, 32), Color(1, 1, 1, ghost[1]))
 		to_stage()
 
+
+func draw_hero(aim: float) -> void: # you, your melee swing, the Spell Book's charge and beams, and the aim tick
 	var sole := pos + Vector2(0, HALF)
 	var tone := Color.WHITE if cd.hurt <= 0 else Color(1, 1, 1, 0.45)
 	draw_shadow(pos.x, surface(pos.x, sole.y), 20)
@@ -576,13 +624,12 @@ func _draw() -> void:
 	else:
 		draw_actor(Data.HERO, "Idle", clock, sole, face, tone)
 	if charge > 0:
-		draw_circle(pos + Vector2.from_angle(aim) * 34, 8 + 12 * charge, Color(beam_tint(), 0.4))
+		draw_circle(pos + Vector2.from_angle(aim) * 34, 8 + 12 * charge, Color(tint(true), 0.4))
 		draw_circle(pos + Vector2.from_angle(aim) * 34, 4 + 10 * charge, Color.WHITE)
 	for b in beams:
 		draw_beam(b)
 	if game.phase in ["play", "pick", "shift"]:
 		draw_line(pos + Vector2.from_angle(aim) * 40, pos + Vector2.from_angle(aim) * 52, Color(1, 1, 1, 0.7), 3) # aim tick
-	draw_set_transform(Vector2.ZERO)
 
 
 func draw_platforms() -> void:
@@ -598,7 +645,7 @@ func draw_platforms() -> void:
 			draw_rect(Rect2(x, p.position.y + 12, 4, 8), style.edge.darkened(0.3))
 
 
-func draw_backdrop(size: Vector2, u: Dictionary, floor_y: float) -> void: # parallax layers, each tiled across the screen
+func draw_backdrop(size: Vector2, u: Dictionary) -> void: # parallax layers, each tiled across the screen
 	var b: Dictionary = backdrop()
 	var layers: Array = b.get("layers", Data.NASHA)
 	draw_rect(Rect2(Vector2.ZERO, size), u.bg)
@@ -618,6 +665,7 @@ func draw_backdrop(size: Vector2, u: Dictionary, floor_y: float) -> void: # para
 		var span := size.x + 400
 		draw_texture_rect(tex, Rect2(fposmod(p[1] * span - cam * p[3], span) - 200, p[2] * size.y, tex.get_width() * k, tex.get_height() * k), false)
 	if b.has("floor"): # places with no ground of their own get a glowing walkway
+		var floor_y := ground()
 		draw_rect(Rect2(0, floor_y, size.x, size.y - floor_y), Color(0.02, 0.03, 0.06, 0.92))
 		var x := -fposmod(cam, 96)
 		while x < size.x:
@@ -635,7 +683,7 @@ func draw_beam(b: Dictionary) -> void: # 9 frames of 131x30, 20 a second: a tape
 	var fade := clampf((b.life - b.t) / 0.15, 0, 1) # thins out as it ends
 	var zoom: float = b.w / 5
 	var length := from.distance_to(b.end) / zoom
-	var col := beam_tint()
+	var col := tint(true)
 	draw_circle(b.end, b.w * (1.3 + 0.3 * sin(clock * 40)) * fade, Color(col, 0.45))
 	for layer in [["res://fx/beam_glow.png", col, 1.0], ["res://fx/beam_core.png", Color.WHITE, 0.5]]: # tinted glow under a thinner white core
 		draw_set_transform(from - Vector2(roundf(cam), 0), from.angle_to_point(b.end), Vector2(zoom, zoom * fade * layer[2]))
@@ -674,6 +722,10 @@ func draw_sprite(tex: Texture2D, src: Rect2, feet: Vector2, anchor: Vector2, zoo
 	draw_set_transform(feet - Vector2(roundf(cam), 0), 0, Vector2(zoom * flip, zoom))
 	draw_texture_rect_region(tex, Rect2(-anchor, src.size), src, mod)
 	to_stage()
+
+
+func draw_icon(cell: Vector2i, at: Rect2, tone := Color.WHITE) -> void: # an icon from the 32px upgrade sheet
+	draw_texture_rect_region(art(Data.ICON_SHEET % [32, 32]), at, Data.icon_src(cell, 32), tone)
 
 
 func draw_actor(kind: String, anim: String, t: float, feet: Vector2, flip: float, mod: Color, loop := true) -> void: # 10 frames a second
@@ -715,18 +767,12 @@ func draw_finale(e: Dictionary, feet: Vector2) -> void: # Loki coming apart: mor
 
 func draw_crown(at: Vector2) -> void: # Loki's horned crown, lying where he stood (at = the ground under it), on a 4px grid
 	var p := 4.0
-	var gold := Color("e8b923")
 	draw_shadow(at.x, at.y, 26)
 	draw_circle(at - Vector2(0, 6 * p), 44 + 5 * sin(clock * 3), Color(1, 0.9, 0.4, 0.12))
 	for side in [-1.0, 1.0]: # a horn curling up and out from each end of the band
-		for y in Data.HORN.size():
-			for x in 8:
-				if Data.HORN[y][x] == "#":
-					var cell := at + Vector2((x - 9) * p if side < 0 else (8 - x) * p, (y - 10) * p)
-					draw_rect(Rect2(cell + Vector2(0, p), Vector2(p, p)), Color("120a1c"))
-					draw_rect(Rect2(cell, Vector2(p, p)), gold if y > 1 else Color("fff3b0"))
+		Data.draw_horn(self, at + Vector2(side * p, -3 * p), side, p)
 	draw_rect(Rect2(at + Vector2(-5, -4) * p, Vector2(10, 4) * p), Color("120a1c")) # the band, with its gem
-	draw_rect(Rect2(at + Vector2(-4, -4) * p, Vector2(8, 3) * p), gold)
+	draw_rect(Rect2(at + Vector2(-4, -4) * p, Vector2(8, 3) * p), Data.GOLD)
 	draw_rect(Rect2(at + Vector2(-4, -4) * p, Vector2(8, 1) * p), Color("fff3b0"))
 	draw_rect(Rect2(at + Vector2(-1, -3) * p, Vector2(2, 2) * p), Color("1fae4f"))
 	var glint := fposmod(clock * 0.8, 1.0) # a sparkle running along it now and then

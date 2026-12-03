@@ -1,23 +1,7 @@
-extends SceneTree
+extends "res://tests/harness.gd"
 ## Run: Godot --headless --path . --script tests/platforms_flying.gd
 
-const Data := preload("res://data.gd")
-
-var game
 var combat
-var failures := 0
-var checks := 0
-
-
-func _initialize() -> void:
-	call_deferred("run")
-
-
-func check(ok: bool, message: String) -> void:
-	checks += 1
-	if not ok:
-		failures += 1
-		printerr("FAIL: ", message)
 
 
 func stage(u := 0) -> void:
@@ -43,10 +27,7 @@ func press(key: Key, down: bool) -> void:
 
 
 func run() -> void:
-	game = load("res://main.tscn").instantiate()
-	root.add_child(game)
-	for node in [game, game.get_node("Combat"), game.get_node("Hud"), game.get_node("Title")]:
-		node.set_process(false)
+	load_game()
 	combat = game.get_node("Combat")
 	seed(73)
 
@@ -203,6 +184,4 @@ func run() -> void:
 	var ledges: Array = combat.call("platforms")
 	check(is_equal_approx(ledges[0].position.y, combat.ground() - 100), "platforms follow the floor when the viewport resizes")
 
-	print("%d checks, %d failures" % [checks, failures])
-	game.free()
-	quit(1 if failures else 0)
+	finish()

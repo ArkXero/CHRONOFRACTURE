@@ -1,22 +1,5 @@
-extends SceneTree
+extends "res://tests/harness.gd"
 ## Run: Godot --headless --path . --script tests/main_menu.gd
-
-const Data := preload("res://data.gd")
-
-var game
-var failures := 0
-var checks := 0
-
-
-func _initialize() -> void:
-	call_deferred("run")
-
-
-func check(ok: bool, message: String) -> void:
-	checks += 1
-	if not ok:
-		failures += 1
-		printerr("FAIL: ", message)
 
 
 func action(name: String) -> void:
@@ -28,10 +11,7 @@ func action(name: String) -> void:
 
 
 func run() -> void:
-	game = load("res://main.tscn").instantiate()
-	root.add_child(game)
-	for node in [game, game.get_node("Combat"), game.get_node("Hud"), game.get_node("Title")]:
-		node.set_process(false)
+	load_game()
 	var combat = game.get_node("Combat")
 	var title = game.get_node("Title")
 	var hud = game.get_node("Hud")
@@ -78,6 +58,4 @@ func run() -> void:
 			var button: Rect2 = hud.menu_rect(i)
 			check(button.position.y >= 0 and button.end.y <= 540, "pause button %d stays inside the viewport" % i)
 
-	print("%d checks, %d failures" % [checks, failures])
-	game.free()
-	quit(1 if failures else 0)
+	finish()

@@ -1,4 +1,5 @@
 ## Content tables: universes, upgrades, weapon forms, text. Tune the game here.
+## Also a few small helpers that several scripts share.
 
 const UNIVERSES := [ # enemy flavour: who appears (name = how often), hp/speed multipliers, preferred range (0 = melee), weave, seconds per shot
 	{name = "MEDIEVAL", foes = {Orc = 3, Slime = 2}, flyer = "Skull", bg = Color("2b2118"), col = Color("c9b38a"), hp = 1.6, spd = 0.8, rng = 0.0, weave = 0.0, rate = INF, music = "res://music/medieval.mp3"},
@@ -64,6 +65,7 @@ const EXPLOSION := "res://enemies/explosion-animation.png" # 9 frames of 112x128
 const ARROW := "res://Tiny RPG Character Asset Pack 01 v2.0 -Free Soldier&Orc/Arrow(Projectile)/Arrow01(32x32).png"
 const LOKI := "res://png/48x48/lokihelmet.png" # 3x4 sheet of 96x96 frames; rows: down, left, right, up
 const LOKI_DMG := 0.9 # Loki's attacks, against what an ordinary enemy of that wave would deal
+const GOLD := Color("e8b923")
 const HORN := ["..##....", ".##.....", "##......", "##......", "###.....", ".####...", "..######"] # one of Loki's horns, as pixels
 const TAUNT := "And what makes you think, this is the first time, we've had THIS conversation?" # Loki, the first time you slow time on him
 const TAUNT_TIME := 5.5 # seconds that line holds the fight still
@@ -137,3 +139,20 @@ const SCREENS := {
 	unbroken = "THE UNBROKEN TIMELINE\n\nYou never died. With the fracture no worse than you found it,\nyou close the multiverse and restore one unified timeline.\n\nENTER or click for a new run",
 	guardian = "GUARDIAN OF THE MULTIVERSE\n\nLoki falls, but the realities you crossed still need a keeper.\nYou take his place at the End of Time.\n\nENTER or click for a new run",
 }
+
+
+static func icon_src(cell: Vector2i, px: int) -> Rect2: # where an icon sits on the 16px or 32px sheet
+	return Rect2(Vector2(cell) * px, Vector2(px, px))
+
+
+static func left_click(ev: InputEvent) -> bool:
+	return ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT
+
+
+static func draw_horn(canvas: CanvasItem, base: Vector2, side: float, p: float) -> void: # one of Loki's horns in p-sized pixels, curling away from base toward side
+	for y in HORN.size():
+		for x in HORN[y].length():
+			if HORN[y][x] == "#":
+				var cell := base + Vector2((x - 8 if side < 0 else 7 - x) * p, (y - 7) * p)
+				canvas.draw_rect(Rect2(cell + Vector2(0, p), Vector2(p, p)), Color("120a1c"))
+				canvas.draw_rect(Rect2(cell, Vector2(p, p)), GOLD if y > 1 else Color("fff3b0"))
