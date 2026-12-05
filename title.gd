@@ -2,7 +2,7 @@ extends "res://ui.gd"
 ## The front of the game: the main menu with its options, admin and keybinds pages, then the opening cutscene that throws you into a run.
 ## Sound lives here too: the Music and SFX buses, their remembered volumes, the music itself and the menu's blips.
 
-const DUSK := Color(0.06, 0.02, 0.12, 0.6) # dims the ballroom behind the menu
+const DUSK := Color(0.06, 0.02, 0.12, 0.6) # dims the office behind the menu
 const LIT := Color("ffd24a")
 const DIM := Color(1, 1, 1, 0.7)
 const UP := {options = ["main", 1], keys = ["main", 2], admin = ["options", 2]} # each page's parent, and the row there that leads to it
@@ -200,7 +200,7 @@ func _input(ev: InputEvent) -> void:
 func _draw() -> void:
 	var size := get_viewport_rect().size
 	if game.phase == "menu":
-		draw_ballroom(size)
+		draw_office(size)
 		draw_rect(Rect2(Vector2.ZERO, size), DUSK)
 		draw_menu(size)
 	elif game.phase == "cine":
@@ -264,14 +264,14 @@ func draw_opening(size: Vector2) -> void: # the cutscene, beat by beat (see Data
 	var beat: Dictionary = Data.CINE
 	var col: Color = Data.UNIVERSES[game.dest].col # the portal is lit by where it leads
 	var full := Rect2(Vector2.ZERO, size)
-	if t < beat.dark: # the ballroom
+	if t < beat.dark: # the office
 		var omen := clampf((t - beat.rip + 0.7) / 0.7, 0, 1) # the air starts to tear just before the portal opens
 		var open := clampf((t - beat.rip) / 0.35, 0, 1) - 1 # -1 shut .. 0 burst open
 		var pull := pow(clampf((t - beat.rip) / (beat.gone - beat.rip), 0, 1), 3) # 0 standing .. 1 swallowed: you resist, then go fast
 		var swell := clampf((t - beat.gone) / (beat.dark - beat.gone), 0, 1) # then the portal grows to fill the screen
 		var quake := (Vector2(randf_range(-1, 1), randf_range(-1, 1)) * 8 * (open + 1)).snappedf(2)
 		draw_set_transform(quake)
-		var floor_y := draw_ballroom(size)
+		var floor_y := draw_office(size)
 		draw_set_transform(Vector2.ZERO)
 		var gate := Vector2(size.x * 0.68, floor_y - 170) + quake
 		var stand := Vector2(size.x * lerpf(0.14, 0.42, minf(t / beat.walk, 1)), floor_y - combat.HALF) + quake
@@ -308,16 +308,16 @@ func draw_opening(size: Vector2) -> void: # the cutscene, beat by beat (see Data
 			draw_title(Vector2(size.x / 2, size.y * 0.42), 1 + 2.7 * pop * pop * pop + 1.7 * pop * pop, 1 - game.gui)
 
 
-func draw_ballroom(size: Vector2) -> float: # the hall, scaled to cover the screen above a polished floor; returns the floor's y
+func draw_office(size: Vector2) -> float: # the office wall, scaled to cover the screen above a carpeted floor; returns the floor's y
 	var floor_y := roundf(size.y * 0.86)
-	var hall: Texture2D = combat.art(Data.BALLROOM)
-	var k := 1.03 * maxf(size.x / hall.get_width(), floor_y / (hall.get_height() * Data.BALLROOM_CUT)) # a little oversize, like the floor, so a shake never shows an edge
-	draw_texture_rect(hall, Rect2((size.x - hall.get_width() * k) / 2, floor_y - hall.get_height() * Data.BALLROOM_CUT * k, hall.get_width() * k, hall.get_height() * k), false)
-	draw_rect(Rect2(-16, floor_y, size.x + 32, size.y - floor_y + 16), Color("2b2338"))
-	for i in range(-ceili(size.x / 140), ceili(size.x / 140) + 1): # floorboards running away from the middle
-		draw_line(Vector2(size.x / 2 + i * 70, floor_y), Vector2(size.x / 2 + i * 150, size.y), Color(1, 0.8, 0.62, 0.12), 2)
-	draw_rect(Rect2(-16, floor_y - 8, size.x + 32, 8), Color("6e4a3c")) # skirting board
-	draw_rect(Rect2(-16, floor_y, size.x + 32, 4), Color("f2c9a0")) # the floor's lit edge
+	var wall: Texture2D = combat.art(Data.OFFICE)
+	var k := 1.03 * maxf(size.x / wall.get_width(), floor_y / (wall.get_height() * Data.OFFICE_CUT)) # a little oversize, like the floor, so a shake never shows an edge
+	draw_texture_rect(wall, Rect2((size.x - wall.get_width() * k) / 2, floor_y - wall.get_height() * Data.OFFICE_CUT * k, wall.get_width() * k, wall.get_height() * k), false)
+	draw_rect(Rect2(-16, floor_y, size.x + 32, size.y - floor_y + 16), Color("4a4f5c"))
+	for i in range(-ceili(size.x / 140), ceili(size.x / 140) + 1): # carpet tile seams running away from the middle
+		draw_line(Vector2(size.x / 2 + i * 70, floor_y), Vector2(size.x / 2 + i * 150, size.y), Color(1, 1, 1, 0.06), 2)
+	draw_rect(Rect2(-16, floor_y - 4, size.x + 32, 4), Color("2b2b2b")) # skirting board
+	draw_rect(Rect2(-16, floor_y, size.x + 32, 4), Color("6b7080")) # the floor's lit edge
 	return floor_y
 
 

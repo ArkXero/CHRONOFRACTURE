@@ -32,7 +32,7 @@ func begin() -> void: # New Game on the main menu: play the opening, which drops
 	phase = "cine"
 
 
-func fronted() -> bool: # the main menu or the ballroom fills the screen: there is no run to show yet
+func fronted() -> bool: # the main menu or the office fills the screen: there is no run to show yet
 	return phase == "menu" or (phase == "cine" and cine < Data.CINE.dark)
 
 

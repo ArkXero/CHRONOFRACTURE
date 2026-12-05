@@ -59,8 +59,8 @@ const SPRITES := {
 	Specter = {path = RAVEN + "32x32.png", region = Rect2(256, 2080, 32, 32), feet = 24, zoom = 3.0,
 		fly = true, hover = 70.0, hp = 0.8, spd = 1.15, r = 24.0, rng = 150.0, rate = 2.8},
 }
-const BALLROOM := "res://startingscene.png" # behind the main menu, and where the opening cutscene begins
-const BALLROOM_CUT := 0.935 # how far down that image its wall ends: the floor is drawn from there
+const OFFICE := "res://office/office.png" # behind the main menu, and where the opening cutscene begins (built from office/office-space-tileset.png)
+const OFFICE_CUT := 1.0 # how far down that image its wall ends: the floor is drawn from there
 const EXPLOSION := "res://enemies/explosion-animation.png" # 9 frames of 112x128
 const ARROW := "res://Tiny RPG Character Asset Pack 01 v2.0 -Free Soldier&Orc/Arrow(Projectile)/Arrow01(32x32).png"
 const LOKI := "res://png/48x48/lokihelmet.png" # 3x4 sheet of 96x96 frames; rows: down, left, right, up
@@ -111,9 +111,9 @@ const NAME := "CHRONOFRACTURE"
 const MAIN := ["New Game", "Options", "Keybinds", "Quit"] # main menu
 const KEYS := [["A / D", "move"], ["W / SPACE", "jump"], ["MOUSE", "aim"], ["LEFT CLICK", "shoot"], ["1 2 3 / CLICK", "choose an upgrade"], ["ESC", "pause"]] # the keybinds page; abilities are added from ABILITIES
 const BUSES := ["Music", "SFX"] # audio buses, each with a volume slider on the options page
-const MUSIC := "res://cyberpunk-street-files/Assets/music/cyberpunk-street.ogg" # main menu and ballroom; each universe names its own track, and a backdrop may override it
+const MUSIC := "res://cyberpunk-street-files/Assets/music/cyberpunk-street.ogg" # main menu and office; each universe names its own track, and a backdrop may override it
 const SETTINGS := "user://settings.cfg" # where the volumes are remembered
-# The opening cutscene, as seconds from New Game: you walk into the ballroom until walk, a portal tears open at rip and has swallowed you by gone,
+# The opening cutscene, as seconds from New Game: you walk into the office until walk, a portal tears open at rip and has swallowed you by gone,
 # it fills the screen by dark (the run is set up behind it), you have dropped into a universe by land, the title pops at title,
 # and from fade to end it fades out while the in-game GUI fades in.
 const CINE := {walk = 1.6, rip = 2.6, gone = 4.1, dark = 4.8, land = 5.6, title = 5.8, fade = 7.8, end = 9.0}

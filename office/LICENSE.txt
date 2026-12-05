@@ -1,0 +1,6 @@
+Office Space Tileset by no2games
+https://opengameart.org/content/office-space-tileset
+License: CC0 1.0 (public domain dedication) - no attribution required, credited anyway.
+
+office.png is an office wall composed from pieces of office-space-tileset.png
+(door, window, notice board, filing cabinets, plants, desk, chair, water cooler, bin, lamp, ceiling lights).
