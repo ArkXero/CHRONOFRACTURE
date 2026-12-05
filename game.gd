@@ -2,6 +2,7 @@ extends Node2D
 ## The rules of a run: global waves, fracture, rebirth, Paradox, upgrade picks, endings.
 
 const Data := preload("res://data.gd")
+const TALLY := {kills = 0, damage = 0.0, time = 0.0, worlds = []} # a fresh run's record, for the summary at its end
 
 var phase := "menu" # menu, cine, play, pick, shift, taunt, finale, fallen, over, unbroken, guardian
 var scene := 0.0 # seconds into the current pick, taunt (Loki speaks), finale (Loki dies) or fallen (he beat you) phase
@@ -21,9 +22,12 @@ var shift := 0.0 # seconds into a dimension shift (phase "shift"): the rift clos
 var dest := 0 # where the shift leads: a universe, or -1 for the End of Time
 var paused := false
 var menu := 0 # highlighted pause menu entry
+var tally := TALLY.duplicate(true) # this run so far: kills, damage dealt, seconds of fighting, universes visited
+var shaking := true # screen shake, switched on the options page
 
 @onready var combat = $Combat
 @onready var hud = $Hud
+@onready var sfx = $Sfx
 
 
 func begin() -> void: # New Game on the main menu: play the opening, which drops you into a fresh run
@@ -42,6 +46,7 @@ func new_run(keep := false, to := randi() % 3) -> void: # keep: carry the last r
 	paradox = 0
 	boss = false
 	loadout.clear()
+	tally = TALLY.duplicate(true)
 	combat.reset()
 	for pool in Data.UPGRADES:
 		for up in pool:
@@ -58,11 +63,18 @@ func new_run(keep := false, to := randi() % 3) -> void: # keep: carry the last r
 func enter(u: int) -> void:
 	universe = u
 	local = 0
+	visit(Data.UNIVERSES[u].name)
 	combat.hp = combat.stats.maxhp
 	combat.arrive()
 
 
+func visit(world: String) -> void: # note a universe in the run's record
+	if not world in tally.worlds:
+		tally.worlds.append(world)
+
+
 func warp(to: int) -> void: # begin a dimension shift
+	sfx.play("shift")
 	dest = to
 	shift = 0.0
 	phase = "shift"
@@ -75,6 +87,7 @@ func start_wave() -> void:
 	boss = waves == 10
 	phase = "play"
 	if boss:
+		visit(uni().name)
 		say("THE END OF TIME: Loki permits no rebirth. Death here is final.")
 	combat.spawn()
 
@@ -85,6 +98,7 @@ func clear_wave() -> void:
 		return
 	waves += 1
 	local += 1
+	sfx.play("wave")
 	if local == 2:
 		say("STABILIZED: death here now means rebirth, not the end")
 	if waves % 2 == 0:
@@ -111,6 +125,7 @@ func cut(to: String) -> void: # enter a phase that plays out over time: a pick, 
 
 
 func take(up: Array) -> void: # an upgrade picked between waves
+	sfx.play("upgrade")
 	gain(up)
 	start_wave()
 
@@ -171,6 +186,8 @@ func _process(d: float) -> void:
 	if paused:
 		return
 	toast_t -= d
+	if phase == "play":
+		tally.time += d
 	if phase in ["pick", "taunt", "finale", "fallen"]:
 		advance_scene(d)
 	if phase == "cine":

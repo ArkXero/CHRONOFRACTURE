@@ -101,18 +101,38 @@ const MELEE := { # form: [reach, half-arc in radians, seconds per swing, damage]
 	Sword = [70.0, 0.9, 0.5, 40.0], Spear = [140.0, 0.25, 0.5, 50.0], Axe = [80.0, 1.6, 0.9, 85.0],
 	Flail = [100.0, PI, 1.0, 55.0], Daggers = [50.0, 0.8, 0.2, 20.0]}
 const ELEMENTS := {frost = Color.SKY_BLUE, fire = Color.ORANGE, shock = Color.YELLOW, toxin = Color.LIME_GREEN}
-const ABILITIES := [ # the HUD's ability panes: [stat, key, upgrade name (for its icon), cooldown bar colour]
-	["blink", "C", "Blink", Color("7df9c0")], ["chrono", "SHIFT", "Sandevistan", Color("ffd24a")], ["grenade", "Q", "Grenades", Color("ff7a3d")],
-	["hack", "E", "Neural Hack", Color("ff3df0")], ["cannon", "R", "Arm Cannon", Color("ff9a3d")], ["gauntlet", "F", "Spell Book", Color("66e0ff")]]
+const ABILITIES := [ # the HUD's ability panes: [stat (also its key's name in BINDS), upgrade name (for its icon), cooldown bar colour]
+	["blink", "Blink", Color("7df9c0")], ["chrono", "Sandevistan", Color("ffd24a")], ["grenade", "Grenades", Color("ff7a3d")],
+	["hack", "Neural Hack", Color("ff3df0")], ["cannon", "Arm Cannon", Color("ff9a3d")], ["gauntlet", "Spell Book", Color("66e0ff")]]
 const BEAM := {frost = Color.WHITE, fire = Color.ORANGE, shock = Color.YELLOW, toxin = Color.LIME_GREEN} # Spell Book beam colour per imbued element
 const BEAM_PLAIN := Color("66e0ff")
 const FONT := "res://gui/PixelifySans.ttf"
 const NAME := "CHRONOFRACTURE"
 const MAIN := ["New Game", "Options", "Keybinds", "Quit"] # main menu
-const KEYS := [["A / D", "move"], ["W / SPACE", "jump"], ["MOUSE", "aim"], ["LEFT CLICK", "shoot"], ["1 2 3 / CLICK", "choose an upgrade"], ["ESC", "pause"]] # the keybinds page; abilities are added from ABILITIES
+const KEYS := [["MOUSE", "aim"], ["LEFT CLICK", "shoot"], ["RIGHT MOUSE", "charge the Spell Book"], ["1 2 3 / CLICK", "choose an upgrade"], ["ESC", "pause"]] # the keybinds page's fixed controls
+const BINDS := [ # rebindable keys: [action, what it does, default key]. Abilities are named by their stat, as in ABILITIES
+	["left", "move left", KEY_A], ["right", "move right", KEY_D], ["jump", "jump", KEY_W], ["jump2", "jump (second key)", KEY_SPACE],
+	["blink", "Blink", KEY_C], ["chrono", "Sandevistan", KEY_SHIFT], ["grenade", "Grenades", KEY_Q],
+	["hack", "Neural Hack", KEY_E], ["cannon", "Arm Cannon", KEY_R], ["gauntlet", "Spell Book", KEY_F]]
+const TOGGLES := ["Fullscreen", "Screen Shake"] # on/off rows on the options page
 const BUSES := ["Music", "SFX"] # audio buses, each with a volume slider on the options page
 const MUSIC := "res://cyberpunk-street-files/Assets/music/cyberpunk-street.ogg" # main menu and office; each universe names its own track, and a backdrop may override it
-const SETTINGS := "user://settings.cfg" # where the volumes are remembered
+const SETTINGS := "user://settings.cfg" # where the volumes, keys and toggles are remembered
+const SFX_DIR := "res://sfx/%s.wav" # sound clips, each named for what it is (sources in sfx/CREDITS.md); a missing one just stays silent
+const SFX := { # sound -> [clip, volume dB, least seconds between two plays, pitch]. Each weapon and ability has its own clip
+	gun = ["laser_pistol", -6.0, 0.05, 1.0], crossbow = ["crossbow_fire", -2.0, 0.05, 1.0], split = ["bow_release", -8.0, 0.08, 1.3],
+	cannon = ["plasma_cannon", -2.0, 0.0, 1.0],
+	Sword = ["sword_slash", -2.0, 0.05, 1.0], Spear = ["thrust", -2.0, 0.05, 1.0], Axe = ["cleave", 0.0, 0.05, 0.9],
+	Flail = ["sweep", 0.0, 0.05, 0.8], Daggers = ["flick", -4.0, 0.05, 1.1],
+	charge = ["lightning_cast", -6.0, 0.2, 1.0], beam = ["laser_beam", -2.0, 0.05, 1.0], nova = ["nova", -6.0, 0.2, 1.0],
+	grenade = ["grenade_lob", -4.0, 0.0, 0.8], boom = ["explosion", -4.0, 0.06, 1.0],
+	blink = ["portal", -4.0, 0.0, 1.4], chrono = ["time_slow", 0.0, 0.0, 1.0], chrono_off = ["time_resume", -4.0, 0.0, 1.0],
+	hack = ["hack", -2.0, 0.0, 1.0],
+	shock = ["lightning_strike", -14.0, 0.25, 1.2], fire = ["fire_hit", -12.0, 0.25, 1.2], frost = ["ice_hit", -12.0, 0.25, 1.2],
+	enemy_shot = ["laser_rifle", -14.0, 0.12, 0.6], loki = ["loki_cast", 0.0, 0.1, 0.7], rift = ["rift", 0.0, 0.0, 1.0],
+	hurt = ["hurt", -2.0, 0.1, 1.0], kill = ["kill", -8.0, 0.05, 1.0], heal = ["heal", -4.0, 0.0, 1.0],
+	wave = ["wave_clear", -6.0, 0.0, 1.0], upgrade = ["upgrade", -6.0, 0.0, 1.0], shift = ["portal", -2.0, 0.0, 0.6],
+}
 # The opening cutscene, as seconds from New Game: you walk into the office until walk, a portal tears open at rip and has swallowed you by gone,
 # it fills the screen by dark (the run is set up behind it), you have dropped into a universe by land, the title pops at title,
 # and from fade to end it fades out while the in-game GUI fades in.

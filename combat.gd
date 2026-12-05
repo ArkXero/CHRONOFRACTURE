@@ -29,14 +29,20 @@ var beams := [] # Spell Book beams: fixed far end, near end follows the book
 var cdmax := {} # full length of each running cooldown, for the HUD
 var slips := 0 # Sandevistan uses against Loki this fight: he walks through every odd one
 var crown = null # where Loki's crown lies once he has burst (the ground under it), else null
+var pops := [] # damage numbers drifting up off whoever was hit
+var quake := 0.0 # screen shake, in pixels, dying away
+var keys := {} # action -> physical key: Data.BINDS' defaults, then the player's own (title.gd loads them)
 var textures := {}
 
 @onready var game = get_parent()
+@onready var sfx = $"../Sfx"
 @onready var font: Font = load(Data.FONT)
 
 
 func _ready() -> void:
 	texture_filter = TEXTURE_FILTER_NEAREST # crisp pixel art
+	for b in Data.BINDS:
+		keys[b[0]] = b[2]
 
 
 func reset() -> void: # fresh run: base stats, every upgrade stat at 0
@@ -64,6 +70,7 @@ func clear() -> void: # empty the stage of everything but the player
 	blasts.clear()
 	bursts.clear()
 	beams.clear()
+	pops.clear()
 	crown = null
 
 
@@ -109,9 +116,11 @@ func pick_foe(foes: Dictionary) -> String: # weighted pick of an enemy type
 
 func _process(d: float) -> void:
 	queue_redraw()
+	position = Vector2.ZERO
 	if game.paused:
 		return
 	clock += d
+	shake_screen(d)
 	for b in bursts.duplicate():
 		b.t += d
 		if b.t > 0.5:
@@ -120,6 +129,11 @@ func _process(d: float) -> void:
 		c.t += d
 		if c.t > 0.9:
 			corpses.erase(c)
+	for p in pops.duplicate():
+		p.t += d
+		p.pos.y -= 50 * d
+		if p.t > 0.7:
+			pops.erase(p)
 	if game.phase in Data.SCREENS:
 		cam += 40 * d # ending screens drift past the scenery
 	var width := get_viewport_rect().size.x
@@ -146,12 +160,12 @@ func _process(d: float) -> void:
 
 
 func move_player(d: float, mouse: Vector2) -> void: # walk, jump, land, and bring the camera along
-	var run := float(int(held(KEY_D)) - int(held(KEY_A)))
+	var run := float(int(held(keys.right)) - int(held(keys.left)))
 	walking = run != 0
 	face = 1.0 if mouse.x >= pos.x else -1.0
 	pos.x = clampf(pos.x + run * 260 * stats.speed * d, 30, WORLD - 30)
 	var rest := surface(pos.x, pos.y + HALF)
-	if absf(pos.y + HALF - rest) < 1 and (held(KEY_W) or held(KEY_SPACE)):
+	if absf(pos.y + HALF - rest) < 1 and (held(keys.jump) or held(keys.jump2)):
 		vel_y = -JUMP
 	vel_y += GRAVITY * d
 	pos.y += vel_y * d
@@ -166,18 +180,26 @@ func use_weapons(d: float, mouse: Vector2, aim: float, power: float) -> void: # 
 	var bow: int = stats.crossbow
 	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and cd.fire <= 0: # full auto: holding the button keeps firing
 		cd.fire = (0.75 if bow else 0.3) / stats.rate
+		sfx.play("crossbow" if bow else "gun")
 		for i in stats.shots:
 			fire(aim + (i - (stats.shots - 1) / 2.0) * 0.15, (30 + 8 * bow if bow else 12) * power, stats.pierce, 5, 60 if bow >= 3 else 0)
 	if stats.melee > 0 and cd.melee <= 0:
 		var m: Array = Data.MELEE[stats.form]
+		var struck := false # a swing only happens when someone is in reach
 		for e in enemies:
 			if pos.distance_to(e.pos) < m[0] + e.r and absf(angle_difference(aim, pos.angle_to_point(e.pos))) <= m[1]:
 				hit(e, m[3] * (0.5 + 0.5 * stats.melee) * power)
-				cd.melee = m[2]
+				struck = true
+		if struck:
+			cd.melee = m[2]
+			sfx.play(stats.form)
 	if stats.gauntlet > 0:
-		if held(KEY_F) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		if held(keys.gauntlet) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			if charge == 0:
+				sfx.play("charge")
 			charge = minf(charge + d, 1.5)
 		elif charge > 0:
+			sfx.play("beam")
 			beams.append({end = mouse, dmg = 80 * charge * stats.gauntlet * power, w = 14 + 16 * charge, life = 0.5 + 0.5 * charge, t = 0.0, hit = []})
 			charge = 0.0
 	for b in beams.duplicate(): # each beam strikes every enemy it sweeps across once
@@ -191,28 +213,35 @@ func use_weapons(d: float, mouse: Vector2, aim: float, power: float) -> void: # 
 			beams.erase(b)
 	if stats.nova > 0 and cd.nova <= 0:
 		cd.nova = 3.0
+		sfx.play("nova")
 		boom(pos, 130, 30 * stats.nova * power, 0.15)
 	for i in stats.blades:
-		zap(pos + Vector2.from_angle(blade_turn(i)) * 60, 12, 90 * power * d)
+		zap(pos + Vector2.from_angle(blade_turn(i)) * 60, 12, 90 * power * d) # every frame, so no damage numbers
 
 
 func use_abilities(mouse: Vector2, aim: float, power: float) -> void: # the keyed abilities, each on its own cooldown
 	var floor_y := ground()
-	if cast("cannon", KEY_R, 2.0):
+	if cast("cannon", 2.0):
+		sfx.play("cannon")
 		fire(aim, 30 * stats.cannon * power, 0, 8, 80, 400)
-	if cast("blink", KEY_C, 4.0 / maxi(stats.blink, 1)):
+	if cast("blink", 4.0 / maxi(stats.blink, 1)):
+		sfx.play("blink")
 		pos = Vector2(clampf(mouse.x, 30, WORLD - 30), minf(mouse.y, floor_y - HALF))
 		vel_y = 0.0
 		cd.hurt = 0.4
-	if cast("grenade", KEY_Q, 4.0):
+	if cast("grenade", 4.0):
+		sfx.play("grenade")
 		boom(Vector2(mouse.x, minf(mouse.y, floor_y)), 100, 80 * stats.grenade * power, 0.6)
-	if cast("hack", KEY_E, 6.0) and enemies:
+	if cast("hack", 6.0) and enemies:
+		sfx.play("hack")
 		var target: Dictionary = nearest(mouse)
 		target["slow" if target.boss else "hack"] = 3.0 + stats.hack
-	if cast("chrono", KEY_SHIFT, 12.0) and game.boss: # Loki has seen this before: he says so once, and ignores every other use
-		slips += 1
-		if slips == 1:
-			game.cut("taunt") # the fight holds still while Loki speaks
+	if cast("chrono", 12.0):
+		sfx.play("chrono")
+		if game.boss: # Loki has seen this before: he says so once, and ignores every other use
+			slips += 1
+			if slips == 1:
+				game.cut("taunt") # the fight holds still while Loki speaks
 
 
 func update_shots(d: float, ed: float) -> void: # theirs hit you; yours home, pierce, split and explode
@@ -233,6 +262,7 @@ func update_shots(d: float, ed: float) -> void: # theirs hit you; yours home, pi
 					if s.boom > 0:
 						boom(s.pos, s.boom, s.dmg, 0.05)
 					if stats.crossbow >= 2 and s.r == 5: # crossbow bolts split into two smaller ones
+						sfx.play("split")
 						for a in [-0.6, 0.6]:
 							fire(s.vel.angle() + a, s.dmg * 0.5, 0, 4, 0).merge({pos = e.pos, hit = [e]}, true)
 			if s.pierce < 0:
@@ -257,6 +287,7 @@ func update_enemies(d: float, ed: float, power: float) -> void: # move, burn, bi
 		e.atk -= d
 		if e.burn > 0:
 			e.hp -= 10 * stats.fire * power * d
+			game.tally.damage += 10 * stats.fire * power * d
 		if prey != null:
 			if dist < e.r + prey.r:
 				prey.hp -= e.dmg * 4 * d
@@ -300,8 +331,10 @@ func update_blasts(d: float, ed: float) -> void: # fuses burn down; yours hit en
 		if b.t <= 0:
 			blasts.erase(b)
 			bursts.append({pos = b.pos, r = b.r, t = 0.0})
+			sfx.play("boom", clampf(90.0 / b.r, 0.7, 1.3)) # the bigger the blast, the deeper
+			quake = maxf(quake, b.r / 12)
 			if b.mine:
-				zap(b.pos, b.r, b.dmg)
+				zap(b.pos, b.r, b.dmg, true)
 			elif b.pos.distance_to(pos) < b.r:
 				hurt(b.dmg)
 
@@ -310,6 +343,8 @@ func reap_dead() -> void: # the fallen leave a corpse, maybe a health pack, and 
 	for e in enemies.filter(func(x): return x.hp <= 0 and not x.boss): # Loki's own end is the finale, in check_outcome
 		enemies.erase(e)
 		corpses.append({pos = e.pos, r = e.r, face = e.face, boss = e.boss, kind = e.kind, t = 0.0})
+		game.tally.kills += 1
+		sfx.play("boom" if Data.SPRITES[e.kind].has("boom") else "kill")
 		hp = minf(hp + stats.leech, stats.maxhp)
 		if randf() < Data.SPRITES[e.kind].get("drop", Data.DROP):
 			pickups.append({pos = e.pos, vy = -300.0, t = Data.PACK_LIFE})
@@ -326,6 +361,7 @@ func update_pickups(d: float) -> void: # health packs pop up, settle on the grou
 		p.t -= d
 		if hp < stats.maxhp and p.pos.distance_to(pos) < 44:
 			hp = minf(hp + stats.maxhp * Data.HEAL, stats.maxhp)
+			sfx.play("heal")
 			pickups.erase(p)
 		elif p.t <= 0:
 			pickups.erase(p)
@@ -368,6 +404,7 @@ func vanish() -> void: # Loki and his escort are gone in the flash; his crown dr
 func loki(e: Dictionary, aim: float) -> void:
 	var ring: int = 14 + 4 * game.paradox
 	e.n += 1
+	sfx.play("rift" if e.n % 3 == 2 else "loki")
 	match e.n % 3:
 		0: # dome of bolts over his head, denser with Paradox
 			for i in ring:
@@ -381,6 +418,8 @@ func loki(e: Dictionary, aim: float) -> void:
 
 
 func shoot(e: Dictionary, angle: float) -> void:
+	if not e.boss: # Loki's volleys have their own sound
+		sfx.play("enemy_shot")
 	shots.append({pos = e.pos, vel = Vector2.from_angle(angle) * 240, dmg = e.dmg, r = 5.0, foe = true})
 
 
@@ -394,7 +433,14 @@ func boom(p: Vector2, r: float, dmg: float, fuse: float, mine := true) -> void: 
 
 
 func hit(e: Dictionary, dmg: float) -> void: # a weapon hit, carrying your imbued elements
-	e.hp -= dmg * (1 + 0.15 * e.tox)
+	var dealt: float = dmg * (1 + 0.15 * e.tox)
+	e.hp -= dealt
+	game.tally.damage += dealt
+	pop(e, dealt)
+	for element in ["shock", "fire", "frost"]: # the first imbue you own is heard on the hit
+		if stats[element] > 0:
+			sfx.play(element)
+			break
 	e.flinch = 0.2
 	e.tox = mini(e.tox + stats.toxin, 10)
 	e.slow = maxf(e.slow, stats.frost)
@@ -404,10 +450,27 @@ func hit(e: Dictionary, dmg: float) -> void: # a weapon hit, carrying your imbue
 		zap(e.pos, 70, dmg * 0.3 * stats.shock)
 
 
-func zap(p: Vector2, r: float, dmg: float) -> void: # plain area damage
+func zap(p: Vector2, r: float, dmg: float, shown := false) -> void: # plain area damage; shown: each hit gets a damage number
 	for e in enemies:
 		if e.pos.distance_to(p) < e.r + r:
 			e.hp -= dmg
+			game.tally.damage += dmg
+			if shown:
+				pop(e, dmg)
+
+
+func pop(e: Dictionary, dmg: float) -> void: # a damage number over e, in the colour of your imbue
+	if dmg < 1:
+		return
+	pops.append({pos = e.pos + Vector2(randf_range(-12, 12), -e.r - 8), text = str(roundi(dmg)), col = tint(), t = 0.0})
+	if pops.size() > 40:
+		pops.pop_front()
+
+
+func shake_screen(d: float) -> void: # the whole stage jolts, then settles; the HUD stays put
+	quake *= exp(-10 * d)
+	if game.shaking and quake > 0.5:
+		position = (Vector2(randf_range(-1, 1), randf_range(-1, 1)) * quake).round()
 
 
 func nearest(p: Vector2, skip = null): # closest enemy to p, or null
@@ -423,11 +486,13 @@ func hurt(dmg: float) -> bool:
 		return false
 	hp -= dmg * pow(0.8, stats.armor)
 	cd.hurt = 0.5
+	quake = maxf(quake, 7)
+	sfx.play("hurt")
 	return true
 
 
-func cast(ability: String, key: Key, cooldown: float) -> bool: # owned, key held and off cooldown
-	if stats[ability] > 0 and held(key) and cd[ability] <= 0:
+func cast(ability: String, cooldown: float) -> bool: # owned, its key held and off cooldown
+	if stats[ability] > 0 and held(keys[ability]) and cd[ability] <= 0:
 		cd[ability] = cooldown
 		cdmax[ability] = cooldown
 		return true
@@ -436,6 +501,10 @@ func cast(ability: String, key: Key, cooldown: float) -> bool: # owned, key held
 
 func held(key: Key) -> bool:
 	return Input.is_physical_key_pressed(key)
+
+
+func key_name(action: String) -> String: # what the key bound to action is called, for the HUD and menus
+	return OS.get_keycode_string(keys[action]).to_upper()
 
 
 func slowmo() -> bool:
@@ -527,7 +596,15 @@ func _draw() -> void:
 		draw_shot(s)
 	draw_blades()
 	draw_hero(pos.angle_to_point(aim_point()))
+	draw_pops()
 	draw_set_transform(Vector2.ZERO)
+
+
+func draw_pops() -> void: # damage numbers, fading as they rise
+	for p in pops:
+		var fade := clampf((0.7 - p.t) / 0.3, 0, 1)
+		draw_string_outline(font, p.pos - Vector2(40, 0), p.text, HORIZONTAL_ALIGNMENT_CENTER, 80, 16, 5, Color(0, 0, 0, fade))
+		draw_string(font, p.pos - Vector2(40, 0), p.text, HORIZONTAL_ALIGNMENT_CENTER, 80, 16, Color(p.col, fade))
 
 
 func draw_blasts() -> void: # warnings and grenades before they go off, then the explosions
@@ -559,8 +636,8 @@ func draw_enemy(e: Dictionary) -> void: # shadow, flight trail, bane aura, the s
 		draw_finale(e, feet)
 	elif e.boss:
 		draw_loki(e, feet, mod)
-	elif e.flinch > 0:
-		draw_actor(e.kind, "Hurt", (0.2 - e.flinch) * 2, feet, e.face, mod, false)
+	elif e.flinch > 0: # flashes white for the first moment of the hit
+		draw_actor(e.kind, "Hurt", (0.2 - e.flinch) * 2, feet, e.face, mod * (Color(2.5, 2.5, 2.5) if e.flinch > 0.14 else Color.WHITE), false)
 	elif e.atk > 0:
 		draw_actor(e.kind, "Attack", (0.4 - e.atk) * 1.5, feet, e.face, mod, false)
 	else:

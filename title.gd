@@ -13,6 +13,8 @@ var powers := [] # the admin page's grid: [upgrade name, column (its universe), 
 var pick := 0 # highlighted row of the current page
 var volume := [0.6, 0.8] # per Data.BUSES, 0..1
 var grab := -1 # volume slider the mouse is dragging, else -1
+var listen := -1 # keybinds row waiting for its new key, else -1
+var fullscreen := false
 var clock := 0.0
 var song := "" # the music track now playing
 var music := AudioStreamPlayer.new()
@@ -28,6 +30,11 @@ func _ready() -> void:
 		AudioServer.add_bus()
 		AudioServer.set_bus_name(AudioServer.bus_count - 1, Data.BUSES[i])
 		set_volume(i, saved.get_value("volume", Data.BUSES[i], volume[i]))
+	for b in Data.BINDS:
+		combat.keys[b[0]] = saved.get_value("keys", b[0], b[2])
+	game.shaking = saved.get_value("video", "shake", true)
+	if saved.get_value("video", "fullscreen", false):
+		flip(0)
 	for c in Data.UPGRADES.size():
 		for j in Data.UPGRADES[c].size():
 			powers.append([Data.UPGRADES[c][j][0], c, j])
@@ -78,11 +85,43 @@ func save() -> void:
 	var file := ConfigFile.new()
 	for i in Data.BUSES.size():
 		file.set_value("volume", Data.BUSES[i], volume[i])
+	for action in combat.keys:
+		file.set_value("keys", action, combat.keys[action])
+	file.set_value("video", "fullscreen", fullscreen)
+	file.set_value("video", "shake", game.shaking)
 	file.save(Data.SETTINGS)
 
 
-func rows() -> int: # main: its buttons; options: a slider per bus, Admin Panel, Back; admin: every power, Clear All, Back; keys: just Back
-	return {main = Data.MAIN.size(), options = Data.BUSES.size() + 2, admin = powers.size() + 2, keys = 1}[page]
+func toggled(j: int) -> bool: # whether the options page's toggle j (Data.TOGGLES) is on
+	return fullscreen if j == 0 else game.shaking
+
+
+func flip(j: int) -> void:
+	if j == 0:
+		fullscreen = not fullscreen
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_WINDOWED)
+	else:
+		game.shaking = not game.shaking
+
+
+func rebind(i: int, key: Key) -> void: # Data.BINDS row i takes key; whatever had it before gets i's old key
+	var action: String = Data.BINDS[i][0]
+	for other in combat.keys:
+		if other != action and combat.keys[other] == key:
+			combat.keys[other] = combat.keys[action]
+	combat.keys[action] = key
+	save()
+
+
+func ability_icon(action: String) -> String: # the upgrade whose icon marks a keybind, or "" for movement
+	for a in Data.ABILITIES:
+		if a[0] == action:
+			return a[1]
+	return ""
+
+
+func rows() -> int: # main: its buttons; options: a slider per bus, a toggle each, Admin Panel, Back; admin: every power, Clear All, Back; keys: a row per bind, Reset Defaults, Back
+	return {main = Data.MAIN.size(), options = Data.BUSES.size() + Data.TOGGLES.size() + 2, admin = powers.size() + 2, keys = Data.BINDS.size() + 2}[page]
 
 
 func dial(i: int) -> bool: # row i is adjusted rather than pressed: a volume slider, or a power on the admin page
@@ -90,12 +129,17 @@ func dial(i: int) -> bool: # row i is adjusted rather than pressed: a volume sli
 
 
 func label(i: int) -> String: # what button row i says
+	var toggles := Data.BUSES.size() + Data.TOGGLES.size()
 	if page == "main":
 		return Data.MAIN[i]
-	if page == "options" and i == Data.BUSES.size():
+	if page == "options" and i < toggles:
+		return "ON" if toggled(i - Data.BUSES.size()) else "OFF"
+	if page == "options" and i == toggles:
 		return "Admin Panel"
 	if page == "admin" and i == powers.size():
 		return "Clear All"
+	if page == "keys" and i == Data.BINDS.size():
+		return "Reset Defaults"
 	return "Back"
 
 
@@ -104,10 +148,17 @@ func rect(i: int) -> Rect2: # where row i of the current page sits: a button, or
 	if page == "main":
 		return Rect2(mid.x - 144, mid.y - 54 + i * 78, 288, 72)
 	if page == "options":
-		return Rect2(mid.x - 100, mid.y - 116 + i * 84, 285, 51) if dial(i) else Rect2(mid.x - 144, mid.y + 56 + (i - Data.BUSES.size()) * 78, 288, 72)
+		var toggle := i - Data.BUSES.size()
+		if dial(i):
+			return Rect2(mid.x - 100, mid.y - 126 + i * 84, 285, 51)
+		if toggle < Data.TOGGLES.size():
+			return Rect2(mid.x - 40, mid.y + 28 + toggle * 78, 200, 72)
+		return Rect2(mid.x - 300 + (toggle - Data.TOGGLES.size()) * 312, mid.y + 196, 288, 72) # Admin Panel, Back
 	if page == "admin":
 		return Rect2(mid.x - 414 + powers[i][1] * 280, mid.y - 196 + powers[i][2] * 34, 268, 32) if dial(i) else Rect2(mid.x - 300 + (i - powers.size()) * 312, mid.y + 160, 288, 72)
-	return Rect2(mid.x - 144, mid.y + 128, 288, 72)
+	if i < Data.BINDS.size(): # keys: a row per bind, then Reset Defaults and Back
+		return Rect2(mid.x - 370, mid.y - 178 + i * 34, 420, 32)
+	return Rect2(mid.x - 300 + (i - Data.BINDS.size()) * 312, mid.y + 182, 288, 72)
 
 
 func open(to: String) -> void:
@@ -146,8 +197,17 @@ func choose(i: int) -> void:
 		grant(i, 1)
 	elif page == "admin" and i == powers.size():
 		game.admin.clear()
-	elif page == "options" and i == Data.BUSES.size():
+	elif page == "options" and i == Data.BUSES.size() + Data.TOGGLES.size():
 		open("admin")
+	elif page == "options" and i >= Data.BUSES.size() and i < rows() - 1:
+		flip(i - Data.BUSES.size())
+		save()
+	elif page == "keys" and i < Data.BINDS.size():
+		listen = i
+	elif page == "keys" and i == Data.BINDS.size():
+		for b in Data.BINDS:
+			combat.keys[b[0]] = b[2]
+		save()
 	elif i == rows() - 1: # Back
 		open(UP[page][0])
 	else:
@@ -157,6 +217,14 @@ func choose(i: int) -> void:
 
 func _input(ev: InputEvent) -> void:
 	if game.phase != "menu":
+		return
+	if listen >= 0: # the keybinds page is waiting for a key: the next one pressed is it, ESC keeps the old one
+		if ev is InputEventKey and ev.pressed and not ev.echo:
+			if ev.physical_keycode != KEY_ESCAPE:
+				rebind(listen, ev.physical_keycode)
+			listen = -1
+			beep(1.5)
+		get_viewport().set_input_as_handled()
 		return
 	if ev.is_action_pressed("ui_down") or ev.is_action_pressed("ui_up"):
 		pick = (pick + (1 if ev.is_action_pressed("ui_down") else rows() - 1)) % rows()
@@ -215,14 +283,17 @@ func draw_menu(size: Vector2) -> void:
 		draw_title(Vector2(mid.x, mid.y - 150), 1.0, 1.0)
 		box(Rect2(mid.x - 192, mid.y - 92, 384, 380), 4.0)
 	elif page == "options":
-		hint = "LEFT / RIGHT or drag to adjust  ·  ESC back"
-		plate(Rect2(mid.x - 300, mid.y - 210, 600, 460), "OPTIONS")
+		hint = "LEFT / RIGHT or drag to adjust  ·  ENTER or click to switch  ·  ESC back"
+		plate(Rect2(mid.x - 320, mid.y - 220, 640, 510), "OPTIONS")
 		for i in Data.BUSES.size(): # a volume slider per bus, built from the health bar's frame
 			var r := rect(i)
 			var tone := Color.WHITE if pick == i else DIM
 			text(Vector2(mid.x - 240, r.position.y + 36), Data.BUSES[i].to_upper(), left, -1, 20, tone)
 			meter(r.position, volume[i], LIT if pick == i else Color("c2185b"))
 			text(Vector2(r.end.x + 14, r.position.y + 36), "%d%%" % roundi(volume[i] * 100), left, -1, 18, tone)
+		for j in Data.TOGGLES.size():
+			var i := Data.BUSES.size() + j
+			text(Vector2(mid.x - 240, rect(i).position.y + 43), Data.TOGGLES[j].to_upper(), left, -1, 18, Color.WHITE if pick == i else DIM)
 	elif page == "admin":
 		hint = "click or ENTER: one more level  ·  right click or LEFT: one less  ·  every new run starts with these"
 		plate(Rect2(mid.x - 440, mid.y - 290, 880, 550), "ADMIN PANEL")
@@ -238,22 +309,28 @@ func draw_menu(size: Vector2) -> void:
 			if level:
 				text(r.position + Vector2(0, 22), "Lv %d" % level, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 8, 15, LIT)
 	else:
-		hint = "ESC back"
-		var r := Rect2(mid.x - 400, mid.y - 230, 800, 470)
-		var y := mid.y - 100
-		plate(r, "KEYBINDS")
-		text(Vector2(r.position.x + 64, y - 38), "BASICS", left, -1, 13, DIM)
-		text(Vector2(mid.x + 10, y - 38), "ABILITIES  ·  unlocked by upgrades", left, -1, 13, DIM)
+		hint = "ENTER or click a row, then press its new key  ·  ESC back"
+		if listen >= 0:
+			hint = "press the new key for %s  ·  ESC keeps the old one" % Data.BINDS[listen][1]
+		plate(Rect2(mid.x - 400, mid.y - 270, 800, 540), "KEYBINDS")
+		text(Vector2(mid.x - 366, mid.y - 190), "YOUR KEYS  ·  abilities unlock with upgrades", left, -1, 13, DIM)
+		text(Vector2(mid.x + 80, mid.y - 190), "FIXED", left, -1, 13, DIM)
+		for i in Data.BINDS.size(): # each bind: its icon, its key (or a prompt while it waits for one), what it does
+			var b: Array = Data.BINDS[i]
+			var row := rect(i)
+			if pick == i or listen == i:
+				draw_rect(row, Color(1, 1, 1, 0.14))
+			if ability_icon(b[0]):
+				icon(ability_icon(b[0]), row.position + Vector2(4, 0), 16, 2)
+			var waiting := listen == i
+			var key: String = ("press a key..." if int(clock * 3) % 2 == 0 else "") if waiting else combat.key_name(b[0])
+			text(row.position + Vector2(48, 23), key, left, -1, 16, Color.WHITE if waiting else LIT)
+			text(row.position + Vector2(200, 23), b[1], left, -1, 16, Color.WHITE if pick == i else DIM)
 		for i in Data.KEYS.size():
-			text(Vector2(r.position.x + 64, y + i * 34), Data.KEYS[i][0], left, -1, 16, LIT)
-			text(Vector2(r.position.x + 194, y + i * 34), Data.KEYS[i][1], left, -1, 16)
-		for i in Data.ABILITIES.size():
-			var a: Array = Data.ABILITIES[i]
-			icon(a[2], Vector2(mid.x + 10, y + i * 34 - 24), 16, 2)
-			text(Vector2(mid.x + 56, y + i * 34), a[1], left, -1, 16, LIT)
-			text(Vector2(mid.x + 126, y + i * 34), a[2], left, -1, 16)
+			text(Vector2(mid.x + 80, mid.y - 155 + i * 34), Data.KEYS[i][0], left, -1, 16, LIT)
+			text(Vector2(mid.x + 222, mid.y - 155 + i * 34), Data.KEYS[i][1], left, -1, 13, DIM)
 	for i in rows():
-		if dial(i):
+		if dial(i) or (page == "keys" and i < Data.BINDS.size()): # sliders, powers and keybind rows draw themselves
 			continue
 		draw_button(rect(i), label(i), 1 if i == pick else 3, Color.WHITE if i == pick else DIM)
 	text(Vector2(0, size.y - 12), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x, 13, DIM)
